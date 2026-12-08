@@ -10,6 +10,8 @@ npm install
 npm start
 ```
 
+Or double-click **Twilite** on the desktop: a shortcut to `node_modules\electron\dist\electron.exe` with this folder, using `icon.ico`. It stops working if this folder is moved.
+
 The first run asks which AI you use and opens it beside the graph; **Choose your AI** in the Agents menu asks again. **Sign out of everything**, in the same menu, clears every sign-in and all stored site data in the app.
 
 Each agent panel has its own list to pick the AI (ChatGPT, Claude, Gemini, Grok). The layout and the chosen AIs are remembered; conversations stay open while the app runs.

@@ -385,6 +385,14 @@ const takeShots = async () => {
   app.quit();
 };
 
+app.setAppUserModelId('zone.twilite.desktop'); // so the taskbar groups it as Twilite, not Electron
+// One at a time: clicking the icon again brings the window forward. (Each --profile store counts on its own.)
+if (!app.requestSingleInstanceLock()) app.exit();
+app.on('second-instance', () => {
+  if (window?.isMinimized()) window.restore();
+  window?.focus();
+});
+
 app.whenReady().then(() => {
   load();
   if (option('agents') === '2') state = { ...state, tree: addAgent(defaultTree()), maximized: null };
@@ -395,7 +403,7 @@ app.whenReady().then(() => {
   });
   own.setPermissionCheckHandler((_contents, permission, origin, details) => allowed(permission, origin, details?.mediaType ? [details.mediaType] : []));
 
-  window = new BaseWindow({ width: 1600, height: 950, minWidth: 900, minHeight: 500, title: 'Twilite', backgroundColor: '#0f0b1d' });
+  window = new BaseWindow({ width: 1600, height: 950, minWidth: 900, minHeight: 500, title: 'Twilite', icon: path.join(here, 'icon.ico'), backgroundColor: '#0f0b1d' });
   Menu.setApplicationMenu(menu());
 
   frame = new WebContentsView({ webPreferences: { preload: path.join(here, 'frame-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
