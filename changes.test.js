@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copiedCards, describeChanges } from './changes.js';
+import { copiedCards, describeChanges, forAgent } from './changes.js';
 
 const reply = (command) => `Here are your tasks.\n\n\`\`\`json\n${JSON.stringify(command, null, 2)}\n\`\`\`\n\nSay if you want more.`;
 
@@ -37,4 +37,13 @@ test('what the graph copied is not offered back to it', () => {
   assert.equal(describeChanges(copy), null);
   assert.equal(copiedCards(copy), 1);
   assert.equal(copiedCards('hello'), null);
+});
+
+test('what goes in the chat holds the cards and is not offered to the graph', () => {
+  const copy = JSON.stringify({ type: 'nodegraph-data', nodes: [{ id: 'a', type: 'content', ports: [{ id: 'root' }], handles: [], data: { content: { value: 'a ``` fence' } } }], edges: [] }, null, 2);
+  const text = forAgent(copy);
+  assert.ok(text.includes('a ``` fence'));
+  assert.ok(!text.includes('"ports"') && !text.includes('"handles"'));
+  assert.ok(text.endsWith('What I want: '));
+  assert.equal(describeChanges(text), null);
 });

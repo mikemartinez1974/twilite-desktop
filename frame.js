@@ -49,7 +49,7 @@ window.frame.onState((state) => {
       ] : [
         element('b', { textContent: 'Graph' }),
         element('span', { className: 'line', textContent: note, title: note }),
-        button('Copy for agent', 'Copy the selected cards, to paste into a chat (Ctrl+Shift+C)', () => send({ type: 'copy' })),
+        button('Add to chat', 'Put the selected cards in the chat's message box. You send it (Ctrl+Shift+C)', () => send({ type: 'copy' })),
         button('+ Agent', 'Add an agent panel', () => send({ type: 'add' }), state.agents >= 2)
       ];
     } else {

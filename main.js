@@ -1,4 +1,5 @@
-// Phase 1 prototype: the hosted Twilite in a graph panel, with up to two agent panels beside it. Nothing here types into a chat or reads one.
+// Phase 1 prototype: the hosted Twilite in a graph panel, with up to two agent panels beside it. Nothing here sends a message or reads a chat.
+// Selected cards go into a chat's message box when you ask, and you send them.
 // Graph changes you copy are offered to the graph (changes.js), and pasted only when you press Apply.
 //
 //   npm start
@@ -10,7 +11,7 @@ import { app, BaseWindow, BrowserWindow, Menu, WebContentsView, clipboard, dialo
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copiedCards, describeChanges } from './changes.js';
+import { copiedCards, describeChanges, forAgent } from './changes.js';
 import { AGENTS, HEADER, addAgent, computeLayout, defaultTree, dropAt, move, normalize, panelsIn, remove, resize } from './layout.js';
 
 const TWILITE = { Live: 'https://twilite.zone/', Dev: 'https://dev.twilite.zone/' };
@@ -145,9 +146,10 @@ const change = (patch) => { welcome = false; state = normalize({ ...state, ...pa
 const setAi = (index, name) => change({ ais: state.ais.map((value, i) => (i === index ? name : value)) });
 const add = () => change({ tree: addAgent(state.tree), maximized: null });
 const close = (panel) => { change({ tree: remove(state.tree, panel), maximized: null }); lastAgent = indexOf(openAgents()[0]); };
+const usedPanel = () => (openAgents().includes(AGENTS[lastAgent]) ? AGENTS[lastAgent] : openAgents()[0]);
 const showAi = (name) => {
   if (!openAgents().length) add();
-  const panel = openAgents().includes(AGENTS[lastAgent]) ? AGENTS[lastAgent] : openAgents()[0];
+  const panel = usedPanel();
   if (state.maximized && state.maximized !== panel) state = { ...state, maximized: null };
   setAi(indexOf(panel), name);
 };
@@ -184,15 +186,64 @@ const applyChanges = async () => {
   apply();
 };
 
-// Presses Ctrl+C in the graph, which copies the selected cards.
+// Puts the cursor at the end of the chat's message box. Nothing on the page is read.
+const FIND_BOX = `(() => {
+  const box = [...document.querySelectorAll('textarea, [contenteditable="true"]')]
+    .filter((el) => !el.disabled && !el.readOnly && el.offsetWidth > 100 && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')
+    .at(-1);
+  if (!box) return false;
+  box.focus();
+  if (box.matches('textarea')) box.setSelectionRange(box.value.length, box.value.length);
+  else {
+    const range = document.createRange();
+    range.selectNodeContents(box);
+    range.collapse(false);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  }
+  return document.activeElement === box;
+})()`;
+
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// Presses Ctrl+C in the graph, which copies the selected cards, and puts them in the message box of the agent panel you used last. You send it.
 const copyForAgent = async () => {
+  if (welcome) return;
   const before = await clipboard.readText();
+  // so that copying the same cards again is still seen
+  if (copiedCards(before)) await clipboard.writeText('');
   graph.webContents.focus();
   for (const type of ['keyDown', 'keyUp']) graph.webContents.sendInputEvent({ type, keyCode: 'C', modifiers: ['control'] });
-  await new Promise((done) => setTimeout(done, 400));
-  const after = await clipboard.readText();
-  const cards = after === before ? null : copiedCards(after);
-  say(cards ? `Copied ${cards} card${cards === 1 ? '' : 's'}. Click the chat and press Ctrl+V.` : 'Select cards in the graph first.');
+  await wait(400);
+  const copy = await clipboard.readText();
+  const cards = copiedCards(copy);
+  if (!cards) {
+    if (copiedCards(before)) await clipboard.writeText(before);
+    say('Select cards in the graph first.');
+    return;
+  }
+  const text = forAgent(copy);
+  seen = text;
+  offer = null;
+  await clipboard.writeText(text);
+  const many = `${cards} card${cards === 1 ? '' : 's'}`;
+  if (!openAgents().length) add();
+  else if (state.maximized) change({ maximized: null });
+  const panel = usedPanel();
+  const name = state.ais[indexOf(panel)];
+  const page = agentPage(indexOf(panel)).webContents;
+  const found = !page.isLoading() && await page.executeJavaScript(FIND_BOX).catch(() => false);
+  if (!found) {
+    say(`Copied ${many}. Click the ${name} message box and press Ctrl+V.`);
+    return;
+  }
+  page.focus();
+  await wait(100);
+  page.paste();
+  // some chats cut a long paste short without saying so
+  say(text.length > 30000
+    ? `That is a lot of text. Check that it all reached ${name}, or select fewer cards.`
+    : `${many} put in ${name}. Add what you want, then send.`);
 };
 
 // Every sign-in and everything the sites stored in this app. Your own browser is not touched.
@@ -267,7 +318,7 @@ const menu = () => Menu.buildFromTemplate([
     ...NAMES.map((name, i) => ({ label: `Show ${name}`, accelerator: `CmdOrCtrl+${i + 1}`, click: () => showAi(name) })),
     { type: 'separator' },
     { label: 'Apply copied changes to the graph', accelerator: 'CmdOrCtrl+Shift+V', click: applyChanges },
-    { label: 'Copy selected cards for an agent', accelerator: 'CmdOrCtrl+Shift+C', click: copyForAgent },
+    { label: 'Put selected cards in the chat', accelerator: 'CmdOrCtrl+Shift+C', click: copyForAgent },
     { type: 'separator' },
     { label: 'Add an agent panel', accelerator: 'CmdOrCtrl+Shift+A', click: add },
     { label: 'Fill the window with the graph, or restore', accelerator: 'CmdOrCtrl+Shift+H', click: () => change({ maximized: state.maximized ? null : 'graph' }) },
@@ -285,7 +336,6 @@ const menu = () => Menu.buildFromTemplate([
   ] }
 ]);
 
-const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const picture = async (name, view) => fs.writeFileSync(path.join(shotDir, `${name}.png`), (await view.webContents.capturePage()).toPNG());
 
 // For checking without hands: copy a file, apply it, select all and copy it back. Your clipboard text is put back.
@@ -304,6 +354,7 @@ const tryOut = async (file) => {
   for (const type of ['keyDown', 'keyUp']) graph.webContents.sendInputEvent({ type, keyCode: 'A', modifiers: ['control'] });
   await wait(800);
   await copyForAgent();
+  await wait(2000);
   console.log('note', note);
   console.log('copied', (await clipboard.readText()).slice(0, 4000));
   await clipboard.writeText(mine);

@@ -88,6 +88,22 @@ export function describeChanges(text) {
   return { summary: parts.join(', ') || some(total.other || 1, 'change'), removes: Boolean(total.clears || total.removed || total.cut) };
 }
 
+// The cards without their connection points: most of the length, and an AI needs none of it. Edges still name the points they use.
+const slim = (copy) => {
+  const { type, nodes, edges } = parse(String(copy).trim()) || {};
+  return JSON.stringify({ type, nodes: nodes?.map(({ ports, handles, inputs, outputs, ...node }) => node), edges });
+};
+
+// What goes in a chat's message box: how to answer, then the cards. No braces in the note, so that Apply never takes it for a change.
+export function forAgent(copy) {
+  return [
+    'These are cards from my Twilite graph, the ones I have selected.',
+    'If I ask for changes, answer with one json code block that I can copy back into the graph. Its top level is "action": "transaction" with a "commands" list, using createNodes, createEdges, updateNode or delete. Keep the existing ids and change only what I ask for. Do not send the cards back in the form they have below. The full rules are at https://twilite.zone/library/documentation/guide/core.md',
+    `\`\`\`json\n${slim(copy)}\n\`\`\``,
+    'What I want: '
+  ].join('\n\n');
+}
+
 // How many cards the graph put on the clipboard, or null if this is not its copy.
 export function copiedCards(text) {
   const payload = parse(String(text || '').trim());

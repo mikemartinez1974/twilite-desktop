@@ -30,7 +30,7 @@ Give the chat the Twilite guide, as you would in a browser. Then:
 1. Press the copy button on its reply. The graph's bar says what is in it, for example "Changes copied: 3 new cards, 2 connections".
 2. Press **Apply**. It is pasted into the graph in focus, and undo takes it back.
 
-To show the chat your cards, select them, press **Copy for agent**, click the chat and press Ctrl+V.
+To show the chat your cards, select them and press **Add to chat**. They go into the message box of the agent panel you used last, with a short note telling the AI how to send changes back. Add what you want and send it yourself. A long paste may show as an attachment. If the box cannot be found (not signed in, page still loading), the text is on the clipboard: press Ctrl+V.
 
 While the app is the window in front it looks at what you copy, to spot graph changes. It keeps and sends nothing.
 
@@ -40,10 +40,10 @@ While the app is the window in front it looks at what you copy, to spot graph ch
 | Ctrl+Shift+A | Add an agent panel |
 | Ctrl+Shift+H | Fill the window with the graph, or restore |
 | Ctrl+Shift+V | Apply copied changes |
-| Ctrl+Shift+C | Copy selected cards for an agent |
+| Ctrl+Shift+C | Put selected cards in the chat |
 
 An AI's own site may use the microphone once you allow it; the Agents menu can forget that. The Graph menu switches between the live and dev sites. Sign-ins are kept in the app's own store, apart from your browser.
 
-The app never types into a chat or reads one. It is not packaged, signed or self-updating yet.
+The app puts text in a chat only when you press Add to chat. It never sends a message or reads a chat. It is not packaged, signed or self-updating yet.
 
 Files: `main.js` (windows, panels, permissions), `layout.js` (where things go), `changes.js` (what copied text would change; both tested by `node --test`), `frame.html` and `frame.js` (the bars and dividers).
