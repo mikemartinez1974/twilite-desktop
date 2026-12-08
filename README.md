@@ -1,0 +1,49 @@
+# Twilite Desktop (prototype)
+
+Phase 1 of the desktop plan (`github://mikemartinez1974/private/projects/twilite/plans/electron-desktop-conversion/root.node`): the hosted Twilite in a graph panel, with up to two agent panels beside it.
+
+```powershell
+npm install
+```
+
+```powershell
+npm start
+```
+
+The first run asks which AI you use and opens it beside the graph; **Choose your AI** in the Agents menu asks again. **Sign out of everything**, in the same menu, clears every sign-in and all stored site data in the app.
+
+Each agent panel has its own list to pick the AI (ChatGPT, Claude, Gemini, Grok). The layout and the chosen AIs are remembered; conversations stay open while the app runs.
+
+| Do this | And |
+|---|---|
+| Drag a panel's bar onto another panel's side | It moves there (left, right, above, below) |
+| Drag it onto the middle of another | The two swap places |
+| Drag it to the window's edge | It takes that whole side |
+| Press Escape while dragging | Nothing moves |
+| Double-click a bar | That panel fills the window; again to restore |
+| Drag the strip between panels | Resize |
+
+## Changing the graph from a chat
+
+Give the chat the Twilite guide, as you would in a browser. Then:
+
+1. Press the copy button on its reply. The graph's bar says what is in it, for example "Changes copied: 3 new cards, 2 connections".
+2. Press **Apply**. It is pasted into the graph in focus, and undo takes it back.
+
+To show the chat your cards, select them, press **Copy for agent**, click the chat and press Ctrl+V.
+
+While the app is the window in front it looks at what you copy, to spot graph changes. It keeps and sends nothing.
+
+| Keys | Does |
+|---|---|
+| Ctrl+1 to 4 | Show that AI in the agent panel you used last |
+| Ctrl+Shift+A | Add an agent panel |
+| Ctrl+Shift+H | Fill the window with the graph, or restore |
+| Ctrl+Shift+V | Apply copied changes |
+| Ctrl+Shift+C | Copy selected cards for an agent |
+
+An AI's own site may use the microphone once you allow it; the Agents menu can forget that. The Graph menu switches between the live and dev sites. Sign-ins are kept in the app's own store, apart from your browser.
+
+The app never types into a chat or reads one. It is not packaged, signed or self-updating yet.
+
+Files: `main.js` (windows, panels, permissions), `layout.js` (where things go), `changes.js` (what copied text would change; both tested by `node --test`), `frame.html` and `frame.js` (the bars and dividers).

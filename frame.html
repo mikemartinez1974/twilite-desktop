@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Twilite</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0f0b1d; color: #ece8ff; font: 13px system-ui, sans-serif; user-select: none; }
+  .panel, .divider { position: absolute; box-sizing: border-box; }
+  .panel { display: flex; flex-direction: column; background: #1b1530; }
+  .bar { height: 38px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 8px; background: #2a2150; white-space: nowrap; overflow: hidden; }
+  .bar b { font-weight: 600; }
+  .spacer { flex: 1; }
+  .line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+  .bar.ready { background: #1f4a8a; }
+  .bar.ready .line { opacity: 1; }
+  .line.removes { color: #ffb4a8; font-weight: 600; }
+  .bar b, .bar button { flex: none; }
+  select, button { font: inherit; color: inherit; background: #3a2f6b; border: 1px solid #5a4d99; border-radius: 6px; height: 26px; padding: 0 8px; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  .divider { background: #0f0b1d; }
+  .divider:hover, .dragging .divider { background: #6f5fc4; }
+  .divider.x { cursor: col-resize; }
+  .divider.y { cursor: row-resize; }
+  .hold { flex: 1; display: none; place-items: center; font-size: 18px; opacity: .6; }
+  .dragging .hold { display: grid; }
+  .preview { position: absolute; box-sizing: border-box; background: rgba(66,140,255,.28); border: 2px solid #4a90ff; border-radius: 6px; pointer-events: none; }
+  .bar { cursor: grab; }
+  .welcome { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 0 24px; text-align: center; }
+  .welcome h1 { margin: 0; font-size: 26px; font-weight: 600; }
+  .welcome p { margin: 0; max-width: 46ch; line-height: 1.6; opacity: .8; font-size: 14px; }
+  .welcome .choices { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin: 8px 0; }
+  .welcome .choices button { width: 150px; height: 64px; font-size: 16px; }
+</style>
+<body>
+<script src="frame.js"></script>

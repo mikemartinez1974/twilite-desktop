@@ -1,0 +1,367 @@
+// Phase 1 prototype: the hosted Twilite in a graph panel, with up to two agent panels beside it. Nothing here types into a chat or reads one.
+// Graph changes you copy are offered to the graph (changes.js), and pasted only when you press Apply.
+//
+//   npm start
+//   npm start -- --profile=C:/folder --shot=C:/folder --agents=2    (a separate store; saves pictures, then quits)
+//   add --try=C:/changes.json to copy that file, apply it and copy it back out before the pictures
+//   add --pick=Claude to choose on the welcome screen, or --forget (with --profile) to sign the test store out of everything
+// Dragging a panel's bar moves it; double-clicking the bar fills the window with it.
+import { app, BaseWindow, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, session } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { copiedCards, describeChanges } from './changes.js';
+import { AGENTS, HEADER, addAgent, computeLayout, defaultTree, dropAt, move, normalize, panelsIn, remove, resize } from './layout.js';
+
+const TWILITE = { Live: 'https://twilite.zone/', Dev: 'https://dev.twilite.zone/' };
+// What an agent panel can show. Add one here and it appears in the list.
+const AIS = { ChatGPT: 'https://chatgpt.com/', Claude: 'https://claude.ai/new', Gemini: 'https://gemini.google.com/app', Grok: 'https://grok.com/' };
+const NAMES = Object.keys(AIS);
+// Sign-ins are kept here between runs, apart from any browser on this computer.
+const PARTITION = 'persist:twilite';
+
+const option = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3) || '';
+const shotDir = option('shot');
+if (option('profile')) app.setPath('userData', option('profile'));
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const savedFile = () => path.join(app.getPath('userData'), 'layout.json');
+
+let window = null;
+let frame = null;
+let graph = null;
+const pages = new Map(); // "panel:AI" -> view, made on first use and kept, so each conversation stays as it was
+let state = normalize();
+let microphone = []; // sites you have let use the microphone
+let lastAgent = 0;
+let moving = null; // the panel being dragged, and where it would land
+let welcome = false; // the first-run question, which covers the panels until answered
+let offer = null; // graph changes on the clipboard, waiting for Apply
+let seen = null; // the clipboard as last looked at; what was there at start is never offered
+let note = ''; // a short line in the graph's bar
+let noteTimer = null;
+
+const load = () => {
+  try {
+    const saved = JSON.parse(fs.readFileSync(savedFile(), 'utf8'));
+    state = normalize(saved, NAMES);
+    microphone = Array.isArray(saved.microphone) ? saved.microphone : [];
+    welcome = saved.welcome === true;
+  } catch { welcome = true; /* nothing saved yet */ }
+};
+const save = () => {
+  fs.mkdirSync(path.dirname(savedFile()), { recursive: true });
+  fs.writeFileSync(savedFile(), JSON.stringify({ ...state, microphone, welcome }, null, 2));
+};
+
+const originOf = (address) => {
+  try { return new URL(address).origin; } catch { return ''; }
+};
+const isWeb = (address) => /^https:\/\//i.test(String(address || ''));
+const isTwilite = (address) => Object.values(TWILITE).some((url) => originOf(url) === originOf(address));
+const aiAt = (address) => NAMES.find((name) => originOf(AIS[name]) === originOf(address));
+
+// A page may put text on the clipboard; only Twilite may read it (pasting a graph). An AI's own site may use the microphone once you say so.
+// Everything else (camera, location ...) is refused.
+const allowed = (permission, address, kinds = []) => {
+  if (permission === 'clipboard-sanitized-write') return isWeb(address);
+  if (permission === 'clipboard-read') return isTwilite(address);
+  if (permission === 'media') return Boolean(aiAt(address)) && !kinds.includes('video') && microphone.includes(originOf(address));
+  return false;
+};
+const ask = async (permission, address, kinds) => {
+  if (permission === 'media' && aiAt(address) && kinds.includes('audio') && !kinds.includes('video') && !microphone.includes(originOf(address))) {
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['Allow', 'Not now'], defaultId: 1, cancelId: 1,
+      message: `Let ${aiAt(address)} use your microphone?`,
+      detail: `${originOf(address)}\nThe answer is remembered. "Forget microphone permissions" in the Agents menu takes it back.`
+    });
+    if (response === 0) { microphone.push(originOf(address)); save(); }
+  }
+  return allowed(permission, address, kinds);
+};
+
+// A window a page opens (a sign-in, a link) has no address bar here, so its title says which site it is.
+const guard = (contents) => {
+  contents.setWindowOpenHandler(({ url }) => (isWeb(url) || url === 'about:blank'
+    ? { action: 'allow', overrideBrowserWindowOptions: { width: 560, height: 760, autoHideMenuBar: true } }
+    : { action: 'deny' }));
+  contents.on('did-create-window', (child) => {
+    const name = () => child.setTitle(`${originOf(child.webContents.getURL()) || 'New window'} · Twilite`);
+    child.on('page-title-updated', (event) => { event.preventDefault(); name(); });
+    child.webContents.on('did-navigate', name);
+    guard(child.webContents);
+  });
+};
+
+const makePage = (url) => {
+  const view = new WebContentsView({ webPreferences: { partition: PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false } });
+  guard(view.webContents);
+  window.contentView.addChildView(view);
+  view.webContents.loadURL(url);
+  return view;
+};
+
+const agentPage = (index) => {
+  const name = state.ais[index];
+  const key = `${index}:${name}`;
+  if (!pages.has(key)) {
+    const view = makePage(AIS[name]);
+    view.webContents.on('focus', () => { lastAgent = index; });
+    pages.set(key, view);
+  }
+  return pages.get(key);
+};
+
+const under = (rect) => ({ x: rect.x, y: rect.y + HEADER, width: rect.width, height: Math.max(0, rect.height - HEADER) });
+const indexOf = (panel) => AGENTS.indexOf(panel);
+const openAgents = () => panelsIn(state.tree).filter((panel) => panel !== 'graph');
+
+const apply = () => {
+  if (!window) return;
+  const { width, height } = window.getContentBounds();
+  const layout = computeLayout(state, width, height);
+  frame.setBounds({ x: 0, y: 0, width, height });
+  if (welcome) {
+    for (const view of [graph, ...pages.values()]) view.setVisible(false);
+    frame.webContents.send('state', { welcome: true, names: NAMES });
+    return;
+  }
+  graph.setVisible(Boolean(layout.panels.graph));
+  if (layout.panels.graph) graph.setBounds(under(layout.panels.graph));
+  const shown = new Set();
+  for (const panel of openAgents()) {
+    const view = agentPage(indexOf(panel));
+    const rect = layout.panels[panel];
+    if (!rect) continue;
+    view.setBounds(under(rect));
+    shown.add(view);
+  }
+  for (const view of pages.values()) view.setVisible(shown.has(view));
+  frame.webContents.send('state', { ...state, layout, names: NAMES, agents: openAgents().length, preview: moving?.drop?.preview || null, offer, note });
+};
+
+const change = (patch) => { welcome = false; state = normalize({ ...state, ...patch }, NAMES); apply(); save(); };
+const setAi = (index, name) => change({ ais: state.ais.map((value, i) => (i === index ? name : value)) });
+const add = () => change({ tree: addAgent(state.tree), maximized: null });
+const close = (panel) => { change({ tree: remove(state.tree, panel), maximized: null }); lastAgent = indexOf(openAgents()[0]); };
+const showAi = (name) => {
+  if (!openAgents().length) add();
+  const panel = openAgents().includes(AGENTS[lastAgent]) ? AGENTS[lastAgent] : openAgents()[0];
+  if (state.maximized && state.maximized !== panel) state = { ...state, maximized: null };
+  setAi(indexOf(panel), name);
+};
+
+const say = (text) => {
+  note = text;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => { note = ''; apply(); }, 8000);
+  apply();
+};
+
+// Looked at only while Twilite is the window in front. Nothing copied is kept or sent anywhere.
+const look = async () => {
+  const text = await clipboard.readText();
+  if (text === seen) return;
+  const first = seen === null;
+  seen = text;
+  const next = first ? null : describeChanges(text);
+  if (!next && !offer) return;
+  offer = next;
+  note = '';
+  if (!moving) apply();
+};
+
+// The editor's own paste does the work, so this is the same as pasting by hand, and undo takes it back.
+const applyChanges = async () => {
+  if (!offer) return;
+  if (state.maximized && state.maximized !== 'graph') change({ maximized: null });
+  offer = null;
+  graph.webContents.focus();
+  // a field left focused in the graph would swallow the paste as text
+  await graph.webContents.executeJavaScript("document.activeElement?.matches?.('input, textarea, [contenteditable=true]') && document.activeElement.blur()");
+  graph.webContents.paste();
+  apply();
+};
+
+// Presses Ctrl+C in the graph, which copies the selected cards.
+const copyForAgent = async () => {
+  const before = await clipboard.readText();
+  graph.webContents.focus();
+  for (const type of ['keyDown', 'keyUp']) graph.webContents.sendInputEvent({ type, keyCode: 'C', modifiers: ['control'] });
+  await new Promise((done) => setTimeout(done, 400));
+  const after = await clipboard.readText();
+  const cards = after === before ? null : copiedCards(after);
+  say(cards ? `Copied ${cards} card${cards === 1 ? '' : 's'}. Click the chat and press Ctrl+V.` : 'Select cards in the graph first.');
+};
+
+// Every sign-in and everything the sites stored in this app. Your own browser is not touched.
+const forgetEverything = async () => {
+  for (const view of pages.values()) {
+    window.contentView.removeChildView(view);
+    view.webContents.close();
+  }
+  pages.clear();
+  const own = session.fromPartition(PARTITION);
+  await graph.webContents.loadURL('about:blank');
+  await own.clearStorageData();
+  await own.clearAuthCache();
+  await own.clearCache();
+  microphone = [];
+  offer = null;
+  welcome = true;
+  graph.webContents.loadURL(TWILITE.Live);
+  apply();
+};
+const signOut = async () => {
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning', buttons: ['Sign out', 'Cancel'], defaultId: 1, cancelId: 1,
+    message: 'Sign out of everything?',
+    detail: 'This signs you out of Twilite, GitHub and every AI in this app, and clears what those sites stored here. Graph changes you have not saved are lost. Your own browser is not affected.'
+  });
+  if (response !== 0) return;
+  await forgetEverything();
+  save(); // the panel arrangement stays; the question is asked again, even after a restart
+};
+
+// While something is dragged the frame is on top, so that it gets the pointer wherever it goes; the panels show their names.
+const lift = () => window.contentView.addChildView(frame);
+const settle = () => { window.contentView.addChildView(frame, 0); apply(); save(); };
+
+const fromFrame = (message = {}) => {
+  const { type, value, panel } = message;
+  const { width, height } = window.getContentBounds();
+  const point = { x: message.x, y: message.y };
+  if (type === 'ready') apply();
+  else if (type === 'pick' && NAMES.includes(value)) showAi(value);
+  else if (type === 'skip') change({});
+  else if (type === 'ai') setAi(indexOf(panel), value);
+  else if (type === 'add') add();
+  else if (type === 'close') close(panel);
+  else if (type === 'reload') agentPage(indexOf(panel)).webContents.reload();
+  else if (type === 'maximize') change({ maximized: state.maximized ? null : panel });
+  else if (type === 'apply') applyChanges();
+  else if (type === 'dismiss') { offer = null; apply(); }
+  else if (type === 'copy') copyForAgent();
+  else if (type === 'drag-start') lift();
+  else if (type === 'resize') { state = { ...state, tree: resize(state.tree, message.divider, point, width, height) }; apply(); }
+  else if (type === 'move') { moving = { panel, drop: dropAt(state, panel, point, width, height) }; apply(); }
+  else if (type === 'drag-end') {
+    if (moving?.drop && !message.cancel) state = { ...state, tree: move(state.tree, moving.panel, moving.drop.target, moving.drop.zone) };
+    moving = null;
+    settle();
+  }
+};
+
+const focused = () => BrowserWindow.getFocusedWindow()?.webContents
+  || [graph, ...pages.values()].find((view) => view.webContents.isFocused())?.webContents
+  || graph.webContents;
+
+const menu = () => Menu.buildFromTemplate([
+  { label: 'Graph', submenu: [
+    ...Object.entries(TWILITE).map(([name, url]) => ({ label: `Open the ${name.toLowerCase()} site`, click: () => graph.webContents.loadURL(url) })),
+    { type: 'separator' },
+    { role: 'quit' }
+  ] },
+  { label: 'Agents', submenu: [
+    ...NAMES.map((name, i) => ({ label: `Show ${name}`, accelerator: `CmdOrCtrl+${i + 1}`, click: () => showAi(name) })),
+    { type: 'separator' },
+    { label: 'Apply copied changes to the graph', accelerator: 'CmdOrCtrl+Shift+V', click: applyChanges },
+    { label: 'Copy selected cards for an agent', accelerator: 'CmdOrCtrl+Shift+C', click: copyForAgent },
+    { type: 'separator' },
+    { label: 'Add an agent panel', accelerator: 'CmdOrCtrl+Shift+A', click: add },
+    { label: 'Fill the window with the graph, or restore', accelerator: 'CmdOrCtrl+Shift+H', click: () => change({ maximized: state.maximized ? null : 'graph' }) },
+    { label: 'Reset the layout', click: () => change({ tree: defaultTree(), maximized: null }) },
+    { type: 'separator' },
+    { label: 'Choose your AI…', click: () => { welcome = true; apply(); } },
+    { label: 'Forget microphone permissions', click: () => { microphone = []; save(); } },
+    { label: 'Sign out of everything…', click: signOut }
+  ] },
+  { role: 'editMenu' },
+  { label: 'View', submenu: [
+    { label: 'Back', accelerator: 'Alt+Left', click: () => focused().navigationHistory.goBack() },
+    { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => focused().reload() },
+    { label: 'Developer tools', accelerator: 'CmdOrCtrl+Shift+I', click: () => focused().toggleDevTools() }
+  ] }
+]);
+
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const picture = async (name, view) => fs.writeFileSync(path.join(shotDir, `${name}.png`), (await view.webContents.capturePage()).toPNG());
+
+// For checking without hands: copy a file, apply it, select all and copy it back. Your clipboard text is put back.
+const tryOut = async (file) => {
+  const mine = await clipboard.readText();
+  await look();
+  await clipboard.writeText(fs.readFileSync(file, 'utf8'));
+  await look();
+  await wait(1000);
+  console.log('offer', JSON.stringify(offer));
+  await picture('offer', frame);
+  await applyChanges();
+  await wait(5000);
+  await picture('applied', graph);
+  graph.webContents.focus();
+  for (const type of ['keyDown', 'keyUp']) graph.webContents.sendInputEvent({ type, keyCode: 'A', modifiers: ['control'] });
+  await wait(800);
+  await copyForAgent();
+  console.log('note', note);
+  console.log('copied', (await clipboard.readText()).slice(0, 4000));
+  await clipboard.writeText(mine);
+};
+
+const takeShots = async () => {
+  fs.mkdirSync(shotDir, { recursive: true });
+  if (option('try')) { welcome = false; apply(); await tryOut(option('try')); }
+  if (option('pick')) { fromFrame({ type: 'pick', value: option('pick') }); await wait(8000); }
+  if (process.argv.includes('--forget') && option('profile')) {
+    const own = session.fromPartition(PARTITION);
+    await own.cookies.set({ url: 'https://example.com/', name: 'try', value: '1', expirationDate: Date.now() / 1000 + 600 });
+    console.log('cookies before', (await own.cookies.get({})).length);
+    await forgetEverything();
+    await wait(3000);
+    console.log('cookies named try after', (await own.cookies.get({ name: 'try' })).length, 'asking again', welcome);
+  }
+  const { width, height } = window.getContentBounds();
+  // behind the welcome screen the pages are hidden, and a hidden page cannot be pictured
+  const parts = [['frame', frame], ...(welcome ? [] : [['graph', graph], ...openAgents().map((panel) => [panel, agentPage(indexOf(panel))])])];
+  const placed = [];
+  for (const [name, view] of parts) {
+    fs.writeFileSync(path.join(shotDir, `${name}.png`), (await view.webContents.capturePage()).toPNG());
+    placed.push({ name, ...view.getBounds() });
+    console.log(name, view.webContents.getURL().slice(0, 80));
+  }
+  fs.writeFileSync(path.join(shotDir, 'parts.json'), JSON.stringify({ width, height, placed }));
+  app.quit();
+};
+
+app.whenReady().then(() => {
+  load();
+  if (option('agents') === '2') state = { ...state, tree: addAgent(defaultTree()), maximized: null };
+
+  const own = session.fromPartition(PARTITION);
+  own.setPermissionRequestHandler((contents, permission, callback, details) => {
+    ask(permission, details.requestingUrl || contents.getURL(), details.mediaTypes || []).then(callback, () => callback(false));
+  });
+  own.setPermissionCheckHandler((_contents, permission, origin, details) => allowed(permission, origin, details?.mediaType ? [details.mediaType] : []));
+
+  window = new BaseWindow({ width: 1600, height: 950, minWidth: 900, minHeight: 500, title: 'Twilite', backgroundColor: '#0f0b1d' });
+  Menu.setApplicationMenu(menu());
+
+  frame = new WebContentsView({ webPreferences: { preload: path.join(here, 'frame-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
+  window.contentView.addChildView(frame);
+  ipcMain.on('frame', (event, message) => { if (event.sender === frame.webContents) fromFrame(message); });
+  frame.webContents.on('did-finish-load', apply);
+
+  graph = makePage(TWILITE.Live);
+  window.on('resize', apply);
+  window.on('closed', () => { window = null; app.quit(); });
+  frame.webContents.loadFile(path.join(here, 'frame.html'));
+  if (shotDir) setTimeout(takeShots, 20000);
+  else {
+    window.maximize();
+    look();
+    setInterval(() => { if (window?.isFocused()) look(); }, 600);
+  }
+});
+
+app.on('window-all-closed', () => app.quit());

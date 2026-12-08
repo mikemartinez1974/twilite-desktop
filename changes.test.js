@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { copiedCards, describeChanges } from './changes.js';
+
+const reply = (command) => `Here are your tasks.\n\n\`\`\`json\n${JSON.stringify(command, null, 2)}\n\`\`\`\n\nSay if you want more.`;
+
+test('a reply with new cards says how many, leaving plumbing out', () => {
+  const command = { action: 'transaction', commands: [
+    { action: 'createNodes', nodes: [{ id: 'a', type: 'import' }, { id: 'b', type: 'chat' }, { id: 'c', type: 'content' }] },
+    { action: 'createEdges', edges: [{ id: 'e', source: 'b', target: 'c' }] }
+  ] };
+  assert.deepEqual(describeChanges(reply(command)), { summary: '2 new cards, 1 connection', removes: false });
+  assert.deepEqual(describeChanges(JSON.stringify(command)), { summary: '2 new cards, 1 connection', removes: false });
+});
+
+test('deleting is said first and flagged', () => {
+  const command = { action: 'transaction', commands: [
+    { action: 'updateNode', id: 'a', updates: {} },
+    { action: 'delete', type: 'node', ids: ['b', 'c'] }
+  ] };
+  assert.deepEqual(describeChanges(reply(command)), { summary: 'removes 2 cards, changes 1 card', removes: true });
+  assert.equal(describeChanges('{"action":"clearGraph"}').removes, true);
+});
+
+test('a whole graph written out counts as new cards', () => {
+  assert.equal(describeChanges(JSON.stringify({ nodes: [{ id: 'a', type: 'root' }], edges: [] })).summary, '1 new card');
+});
+
+test('ordinary copying is ignored', () => {
+  for (const text of ['', 'hello', 'const a = { b: 1 };', '{"name":"x"}', '{"action":"sign-in"}', '{"nodes":["a","b"]}', '{"action":"transaction","commands":[]}']) {
+    assert.equal(describeChanges(text), null, text);
+  }
+});
+
+test('what the graph copied is not offered back to it', () => {
+  const copy = JSON.stringify({ type: 'nodegraph-data', nodes: [{ id: 'a', type: 'content' }], edges: [] });
+  assert.equal(describeChanges(copy), null);
+  assert.equal(copiedCards(copy), 1);
+  assert.equal(copiedCards('hello'), null);
+});

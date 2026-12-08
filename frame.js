@@ -1,0 +1,115 @@
+// Draws what is around the panels: a bar over each (drag it to move the panel, double-click it to fill the window) and the dividers between them. The pages themselves are laid over this by main.js.
+let press = null; // { kind: 'resize' | 'move', id, x, y, started }
+
+const element = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const place = (node, rect) => Object.assign(node.style, { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+const choose = (options, value, onChange, title) => {
+  const select = element('select', { title }, ...Object.entries(options).map(([key, label]) => element('option', { value: key, textContent: label })));
+  select.value = value;
+  select.addEventListener('change', () => onChange(select.value));
+  return select;
+};
+const button = (textContent, title, onClick, disabled = false) => {
+  const node = element('button', { textContent, title, disabled });
+  node.addEventListener('click', onClick);
+  return node;
+};
+
+const send = (message) => window.frame.send(message);
+
+// Asked once, on first run (and from the Agents menu).
+const ask = (names) => element('div', { className: 'welcome' },
+  element('h1', { textContent: 'Which AI do you use?' }),
+  element('p', { textContent: 'It opens beside your graph. You sign in on its own page, once. Twilite does not read or keep your password.' }),
+  element('div', { className: 'choices' }, ...names.map((name) => button(name, `Open ${name} beside the graph`, () => send({ type: 'pick', value: name })))),
+  button('Not now', 'Go to the graph. You can pick an AI in any agent panel', () => send({ type: 'skip' }))
+);
+
+window.frame.onState((state) => {
+  const { layout, names } = state;
+  if (state.welcome) {
+    document.body.replaceChildren(document.querySelector('script'), ask(names));
+    return;
+  }
+  const nodes = [];
+  for (const [panel, rect] of Object.entries(layout.panels)) {
+    let controls;
+    let name = 'Graph';
+    if (panel === 'graph') {
+      const { offer, note } = state;
+      controls = offer ? [
+        element('b', { textContent: 'Graph' }),
+        element('span', { className: `line${offer.removes ? ' removes' : ''}`, textContent: `Changes copied: ${offer.summary}`, title: offer.summary }),
+        button('Apply', 'Paste these changes into the graph in focus (Ctrl+Shift+V). Undo takes them back', () => send({ type: 'apply' })),
+        button('Dismiss', 'Leave the graph as it is', () => send({ type: 'dismiss' }))
+      ] : [
+        element('b', { textContent: 'Graph' }),
+        element('span', { className: 'line', textContent: note, title: note }),
+        button('Copy for agent', 'Copy the selected cards, to paste into a chat (Ctrl+Shift+C)', () => send({ type: 'copy' })),
+        button('+ Agent', 'Add an agent panel', () => send({ type: 'add' }), state.agents >= 2)
+      ];
+    } else {
+      name = state.ais[Number(panel.slice(-1))];
+      controls = [
+        choose(Object.fromEntries(names.map((n) => [n, n])), name, (value) => send({ type: 'ai', panel, value }), 'Which AI this panel shows'),
+        element('span', { className: 'spacer' }),
+        button('⟳', 'Reload', () => send({ type: 'reload', panel })),
+        button('✕', 'Close this panel. Its conversation is kept while the app is open', () => send({ type: 'close', panel }))
+      ];
+    }
+    const bar = element('div', { className: `bar${panel === 'graph' && state.offer ? ' ready' : ''}`, title: state.maximized ? 'Double-click to restore' : 'Drag to move. Double-click to fill the window' }, ...controls);
+    const onBar = (event) => !event.target.closest('select, button');
+    bar.addEventListener('pointerdown', (event) => {
+      if (event.button === 0 && onBar(event)) press = { kind: 'move', id: panel, x: event.clientX, y: event.clientY, started: false };
+    });
+    bar.addEventListener('dblclick', (event) => { if (onBar(event)) send({ type: 'maximize', panel }); });
+    const node = element('div', { className: 'panel' }, bar, element('div', { className: 'hold', textContent: name }));
+    place(node, rect);
+    nodes.push(node);
+  }
+  for (const divider of layout.dividers) {
+    const node = element('div', { className: `divider ${divider.axis}` });
+    place(node, divider);
+    node.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      press = { kind: 'resize', id: divider.id, x: event.clientX, y: event.clientY, started: false };
+    });
+    nodes.push(node);
+  }
+  if (state.preview) {
+    const outline = element('div', { className: 'preview' });
+    place(outline, state.preview);
+    nodes.push(outline);
+  }
+  const script = document.querySelector('script');
+  document.body.replaceChildren(script, ...nodes);
+});
+
+// listened for on the window, because what was pressed is redrawn as it moves
+window.addEventListener('pointermove', (event) => {
+  if (!press) return;
+  if (!(event.buttons & 1)) { stop(); return; }
+  if (!press.started) {
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < 5) return;
+    press.started = true;
+    document.body.classList.add('dragging');
+    send({ type: 'drag-start' });
+  }
+  const point = { x: event.clientX, y: event.clientY };
+  send(press.kind === 'resize' ? { type: 'resize', divider: press.id, ...point } : { type: 'move', panel: press.id, ...point });
+});
+const stop = (cancel = false) => {
+  if (!press) return;
+  const { started } = press;
+  press = null;
+  if (!started) return;
+  document.body.classList.remove('dragging');
+  send({ type: 'drag-end', cancel });
+};
+window.addEventListener('pointerup', () => stop());
+window.addEventListener('keydown', (event) => { if (event.key === 'Escape') stop(true); });
+window.addEventListener('blur', () => stop(true));
