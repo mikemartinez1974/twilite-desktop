@@ -46,6 +46,14 @@ While the app is the window in front it looks at what you copy, to spot graph ch
 
 An AI's own site may use the microphone once you allow it; the Agents menu can forget that. The Graph menu switches between the live and dev sites. Sign-ins are kept in the app's own store, apart from your browser.
 
-The app puts text in a chat only when you press Add to chat. It never sends a message or reads a chat. It is not packaged, signed or self-updating yet.
+The app puts text in a chat only when you press Add to chat. It never sends a message or reads a chat. It is not signed or self-updating yet.
 
-Files: `main.js` (windows, panels, permissions), `layout.js` (where things go), `changes.js` (what copied text would change; both tested by `node --test`), `frame.html` and `frame.js` (the bars and dividers).
+## The installer
+
+```powershell
+npm run installer
+```
+
+This writes `dist/Twilite-Setup-<version>.exe`, for Windows, installed for one person with no questions asked. It is unsigned, so Windows warns before running it (**More info**, then **Run anyway**). Installing it also replaces the desktop shortcut above with one to the installed program, which does not change when the code here does. On this computer both use the same sign-ins and layout, and only one runs at a time.
+
+Files: `main.js` (windows, panels, permissions), `layout.js` (where things go), `changes.js` (what copied text would change; both tested by `node --test`, which also checks every script can be read and is in the installer), `frame.html` and `frame.js` (the bars and dividers).

@@ -3,13 +3,39 @@
   "version": "0.0.1",
   "private": true,
   "license": "UNLICENSED",
-  "description": "Prototype desktop shell: Twilite with a chatbot beside it.",
+  "description": "Twilite on the desktop: your graph with a chatbot beside it.",
   "type": "module",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "installer": "electron-builder --win --publish never"
   },
   "devDependencies": {
-    "electron": "^45.4.1"
+    "electron": "^45.4.1",
+    "electron-builder": "26.18.0"
+  },
+  "author": "Twilite LLC",
+  "build": {
+    "appId": "zone.twilite.desktop",
+    "productName": "Twilite",
+    "files": [
+      "main.js",
+      "changes.js",
+      "layout.js",
+      "frame.html",
+      "frame.js",
+      "frame-preload.cjs",
+      "icon.ico"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "artifactName": "Twilite-Setup-${version}.${ext}"
+    }
   }
 }
