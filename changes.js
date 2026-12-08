@@ -104,6 +104,19 @@ export function forAgent(copy) {
   ].join('\n\n');
 }
 
+// The change that saves a web page as a card: what the editor makes for a pasted address (createWebPageNode), named for the page.
+export function pageCard(url, title, id) {
+  const host = new URL(url).hostname.replace(/^www\./, '');
+  const name = String(title || '').trim() || host;
+  return JSON.stringify({ action: 'transaction', commands: [{ action: 'createNodes', nodes: [{
+    id, type: 'web-page', label: name, width: 560, height: 420, visible: true, showLabel: false, resizable: true,
+    data: {
+      classRef: 'tlz://twilite.zone/library/classes/nodes/web-page.node-class.node',
+      title: name, url, frame: { status: 'unchecked', reason: '', url: '' }, players: {}, presentation: { baseLevel: 'detail' }
+    }
+  }] }] });
+}
+
 // How many cards the graph put on the clipboard, or null if this is not its copy.
 export function copiedCards(text) {
   const payload = parse(String(text || '').trim());

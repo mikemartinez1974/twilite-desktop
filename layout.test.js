@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GAP, MIN_HEIGHT, MIN_WIDTH, addAgent, computeLayout, defaultTree, dropAt, move, normalize, panelsIn, remove, resize } from './layout.js';
+import { GAP, MIN_HEIGHT, MIN_WIDTH, addAgent, closeWeb, computeLayout, defaultTree, dropAt, move, normalize, openWeb, panelsIn, remove, resize } from './layout.js';
 
 const W = 1600;
 const H = 900;
@@ -100,4 +100,16 @@ test('closing, adding and a bad saved layout', () => {
   assert.deepEqual(normalize({ tree: { dir: 'row', items: ['agent0', 'agent0'], sizes: [1, 1] }, ais: ['Nobody'], maximized: 'x' }, ['ChatGPT', 'Claude']),
     { tree: defaultTree(), ais: ['ChatGPT', 'Claude'], maximized: null });
   assert.equal(normalize({ tree: 'graph' }).tree, 'graph');
+});
+
+test('the web panel opens beside the graph and gives the room back when closed', () => {
+  for (const tree of [defaultTree(), three(), 'graph', move(three(), 'graph', null, 'bottom')]) {
+    const open = openWeb(tree);
+    assert.deepEqual(panelsIn(open).sort(), [...panelsIn(tree), 'web'].sort());
+    filled(open);
+    assert.equal(openWeb(open), open);
+    const back = closeWeb(open);
+    assert.deepEqual(computeLayout({ tree: back }, W, H).panels, computeLayout({ tree }, W, H).panels, JSON.stringify(tree));
+  }
+  assert.deepEqual(panelsIn(openWeb(defaultTree())), ['graph', 'web', 'agent0']);
 });

@@ -22,6 +22,7 @@
       "main.js",
       "changes.js",
       "layout.js",
+      "web.js",
       "frame.html",
       "frame.js",
       "frame-preload.cjs",

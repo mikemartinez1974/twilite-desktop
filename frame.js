@@ -1,4 +1,4 @@
-// Draws what is around the panels: a bar over each (drag it to move the panel, double-click it to fill the window) and the dividers between them. The pages themselves are laid over this by main.js.
+// Draws what is around the panels: a bar over each (the web panel has a second, for the address) (drag it to move the panel, double-click it to fill the window) and the dividers between them. The pages themselves are laid over this by main.js.
 let press = null; // { kind: 'resize' | 'move', id, x, y, started }
 
 const element = (tag, props = {}, ...children) => {
@@ -29,16 +29,31 @@ const ask = (names) => element('div', { className: 'welcome' },
   button('Not now', 'Go to the graph. You can pick an AI in any agent panel', () => send({ type: 'skip' }))
 );
 
+// Enter goes there; clicking in selects what is there, ready to be typed over.
+const addressBox = (url) => {
+  const input = element('input', { className: 'address', value: url, placeholder: 'Search or type an address', spellcheck: false });
+  input.addEventListener('focus', () => input.select());
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { send({ type: 'go', value: input.value }); input.blur(); }
+    if (event.key === 'Escape') { input.value = url; input.blur(); }
+  });
+  return input;
+};
+
 window.frame.onState((state) => {
   const { layout, names } = state;
   if (state.welcome) {
     document.body.replaceChildren(document.querySelector('script'), ask(names));
     return;
   }
+  // the bars are drawn again on every change, so keep what is being typed
+  const box = document.activeElement?.classList.contains('address') ? document.activeElement : null;
+  const typing = box && { value: box.value, start: box.selectionStart, end: box.selectionEnd };
   const nodes = [];
   for (const [panel, rect] of Object.entries(layout.panels)) {
     let controls;
     let name = 'Graph';
+    let second = null;
     if (panel === 'graph') {
       const { offer, note } = state;
       controls = offer ? [
@@ -50,8 +65,24 @@ window.frame.onState((state) => {
         element('b', { textContent: 'Graph' }),
         element('span', { className: 'line', textContent: note, title: note }),
         button('Add to chat', "Put the selected cards in the chat's message box. You send it (Ctrl+Shift+C)", () => send({ type: 'copy' })),
-        button('+ Agent', 'Add an agent panel', () => send({ type: 'add' }), state.agents >= 2)
+        button('+ Agent', 'Add an agent panel', () => send({ type: 'add' }), state.agents >= 2),
+        button('+ Web', 'Open the web panel (Ctrl+L)', () => send({ type: 'open-web' }))
       ];
+    } else if (panel === 'web') {
+      const { url, back, forward } = state.web;
+      name = 'Web';
+      controls = [
+        element('b', { textContent: 'Web' }),
+        element('span', { className: 'spacer' }),
+        button('Add to graph', 'Save this page as a card in the graph', () => send({ type: 'add-page' }), !url),
+        button('↗', 'Open in my browser', () => send({ type: 'outside' }), !url),
+        button('✕', 'Close the web panel', () => send({ type: 'close-web' }))
+      ];
+      second = element('div', { className: 'bar second' },
+        button('←', 'Back (Alt+Left)', () => send({ type: 'back' }), !back),
+        button('→', 'Forward', () => send({ type: 'forward' }), !forward),
+        button('⟳', 'Reload', () => send({ type: 'web-reload' }), !url),
+        addressBox(url));
     } else {
       name = state.ais[Number(panel.slice(-1))];
       controls = [
@@ -67,7 +98,7 @@ window.frame.onState((state) => {
       if (event.button === 0 && onBar(event)) press = { kind: 'move', id: panel, x: event.clientX, y: event.clientY, started: false };
     });
     bar.addEventListener('dblclick', (event) => { if (onBar(event)) send({ type: 'maximize', panel }); });
-    const node = element('div', { className: 'panel' }, bar, element('div', { className: 'hold', textContent: name }));
+    const node = element('div', { className: 'panel' }, bar, ...(second ? [second] : []), element('div', { className: 'hold', textContent: name }));
     place(node, rect);
     nodes.push(node);
   }
@@ -87,6 +118,14 @@ window.frame.onState((state) => {
   }
   const script = document.querySelector('script');
   document.body.replaceChildren(script, ...nodes);
+  const address = document.querySelector('.address');
+  if (!address) return;
+  if (state.web.focus) address.focus();
+  else if (typing) {
+    address.focus();
+    address.value = typing.value;
+    address.setSelectionRange(typing.start, typing.end);
+  }
 });
 
 // listened for on the window, because what was pressed is redrawn as it moves

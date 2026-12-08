@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { addressFor, leavesGraph, opensInPanel } from './web.js';
+
+const homes = ['https://twilite.zone', 'https://dev.twilite.zone'];
+
+test('links for a new tab go to the web panel; pop-ups and sign-ins do not', () => {
+  assert.ok(opensInPanel('https://example.com/a', 'foreground-tab'));
+  assert.ok(opensInPanel('http://example.com/', 'background-tab'));
+  assert.ok(opensInPanel('https://github.com/someone/project', 'foreground-tab'));
+  assert.ok(!opensInPanel('https://example.com/', 'new-window'));
+  assert.ok(!opensInPanel('https://accounts.google.com/o/oauth2', 'foreground-tab'));
+  assert.ok(!opensInPanel('https://github.com/apps/twilite/installations/new', 'foreground-tab'));
+  assert.ok(!opensInPanel('about:blank', 'foreground-tab'));
+  assert.ok(!opensInPanel('file:///C:/secret.txt', 'foreground-tab'));
+});
+
+test('the graph panel keeps Twilite, sign-in and checkout, and gives other pages away', () => {
+  const from = 'https://twilite.zone/?doc=x';
+  assert.ok(leavesGraph(from, 'https://example.com/', homes));
+  assert.ok(!leavesGraph(from, 'https://dev.twilite.zone/', homes));
+  assert.ok(!leavesGraph(from, 'https://checkout.stripe.com/c/pay', homes));
+  assert.ok(!leavesGraph(from, 'https://github.com/login/oauth/authorize', homes));
+  assert.ok(!leavesGraph('https://github.com/login', 'https://example.com/', homes));
+});
+
+test('the address box takes an address or a search', () => {
+  assert.equal(addressFor(' https://a.com/x '), 'https://a.com/x');
+  assert.equal(addressFor('twilite.zone/library'), 'https://twilite.zone/library');
+  assert.equal(addressFor('localhost:3000'), 'https://localhost:3000');
+  assert.equal(addressFor('trams in lisbon'), 'https://www.google.com/search?q=trams%20in%20lisbon');
+  assert.equal(addressFor('lisbon'), 'https://www.google.com/search?q=lisbon');
+  assert.equal(addressFor('javascript:alert(1)'), 'https://www.google.com/search?q=javascript%3Aalert(1)');
+  assert.equal(addressFor(''), '');
+});

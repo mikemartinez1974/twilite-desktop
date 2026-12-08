@@ -1,4 +1,4 @@
-// Where the panels go: one graph panel and up to two agent panels, arranged any way. No Electron here, so it can be tested.
+// Where the panels go: one graph panel, up to two agent panels and a web panel, arranged any way. No Electron here, so it can be tested.
 //
 // The arrangement is a tree. A leaf is a panel's id. A node is { dir: 'row' | 'col', items: [...], sizes: [...] }, its items side by side (row)
 // or stacked (col), each with its share of the space. A node never holds one item, nor a node of its own direction.
@@ -9,8 +9,9 @@ export const MIN_HEIGHT = 150;
 export const EDGE = 28; // this close to the window's edge, a dropped panel takes the whole side
 export const GRAPH = 'graph';
 export const AGENTS = ['agent0', 'agent1'];
+export const WEB = 'web';
 export const DEFAULT_AIS = ['ChatGPT', 'Claude'];
-const PANELS = [GRAPH, ...AGENTS];
+const PANELS = [GRAPH, ...AGENTS, WEB];
 
 export const defaultTree = () => ({ dir: 'row', items: [GRAPH, 'agent0'], sizes: [0.6, 0.4] });
 
@@ -55,6 +56,19 @@ export const addAgent = (tree) => {
   const part = 1 / (open.length + 1);
   return tidy({ dir: 'row', items: [tree, panel], sizes: [1 - part, part] });
 };
+
+const closeInto = (tree) => {
+  if (typeof tree === 'string') return tree;
+  const web = tree.items.indexOf(WEB);
+  const graph = tree.items.indexOf(GRAPH);
+  if (web < 0 || graph < 0) return { ...tree, items: tree.items.map(closeInto) };
+  const sizes = tree.sizes.map((size, i) => (i === graph ? size + tree.sizes[web] : size));
+  return { ...tree, items: tree.items.map((item, i) => (i === web ? null : item)), sizes };
+};
+
+// The web panel opens beside the graph, taking half of it, and gives that back when it closes.
+export const openWeb = (tree) => (panelsIn(tree).includes(WEB) ? tree : tidy(replace(tree, GRAPH, { dir: 'row', items: [GRAPH, WEB], sizes: [0.5, 0.5] })));
+export const closeWeb = (tree) => (panelsIn(tree).includes(WEB) ? tidy(closeInto(tree)) : tree);
 
 // Moves a panel: onto the middle of another the two swap places; onto a side of one it goes there. A target of null means a side of the window.
 export const move = (tree, panel, target, zone) => {

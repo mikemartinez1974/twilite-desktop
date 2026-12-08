@@ -25,6 +25,12 @@ Each agent panel has its own list to pick the AI (ChatGPT, Claude, Gemini, Grok)
 | Double-click a bar | That panel fills the window; again to restore |
 | Drag the strip between panels | Resize |
 
+## Web pages
+
+A link meant for a new tab, from the graph or a chat, opens in the web panel beside the graph. So does a link that would have replaced the graph. Twilite links open there too, because loading one in the graph panel would drop unsaved work. Sign-in pop-ups and checkout behave as before.
+
+The panel has Back, Forward, Reload, an address box that also searches with Google, **Open in my browser** (the arrow) and **Add to graph**, which saves the page as a Web Page card. **+ Web** or Ctrl+L opens it without a link. It shows one page at a time. It shares the app's sign-ins; **Sign out of everything** clears them.
+
 ## Changing the graph from a chat
 
 Give the chat the Twilite guide, as you would in a browser. Then:
@@ -43,6 +49,7 @@ While the app is the window in front it looks at what you copy, to spot graph ch
 | Ctrl+Shift+H | Fill the window with the graph, or restore |
 | Ctrl+Shift+V | Apply copied changes |
 | Ctrl+Shift+C | Put selected cards in the chat |
+| Ctrl+L | Open the web panel and type an address |
 
 An AI's own site may use the microphone once you allow it; the Agents menu can forget that. The Graph menu switches between the live and dev sites. Sign-ins are kept in the app's own store, apart from your browser.
 
@@ -56,4 +63,4 @@ npm run installer
 
 This writes `dist/Twilite-Setup-<version>.exe`, for Windows, installed for one person with no questions asked. It is unsigned, so Windows warns before running it (**More info**, then **Run anyway**). Installing it also replaces the desktop shortcut above with one to the installed program, which does not change when the code here does. On this computer both use the same sign-ins and layout, and only one runs at a time.
 
-Files: `main.js` (windows, panels, permissions), `layout.js` (where things go), `changes.js` (what copied text would change; both tested by `node --test`, which also checks every script can be read and is in the installer), `frame.html` and `frame.js` (the bars and dividers).
+Files: `main.js` (windows, panels, permissions), `layout.js` (where things go), `web.js` (which links the web panel takes), `changes.js` (what copied text would change; both tested by `node --test`, which also checks every script can be read and is in the installer), `frame.html` and `frame.js` (the bars and dividers).

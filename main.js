@@ -1,18 +1,21 @@
-// Phase 1 prototype: the hosted Twilite in a graph panel, with up to two agent panels beside it. Nothing here sends a message or reads a chat.
+// Phase 1 prototype: the hosted Twilite in a graph panel, with up to two agent panels and a web panel beside it. Nothing here sends a message or reads a chat.
 // Selected cards go into a chat's message box when you ask, and you send them.
 // Graph changes you copy are offered to the graph (changes.js), and pasted only when you press Apply.
 //
 //   npm start
 //   npm start -- --profile=C:/folder --shot=C:/folder --agents=2    (a separate store; saves pictures, then quits)
 //   add --try=C:/changes.json to copy that file, apply it and copy it back out before the pictures
+//   add --web=https://example.com/ to open links from the graph in the web panel and add the page to the graph
 //   add --pick=Claude to choose on the welcome screen, or --forget (with --profile) to sign the test store out of everything
 // Dragging a panel's bar moves it; double-clicking the bar fills the window with it.
-import { app, BaseWindow, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, session } from 'electron';
+import { app, BaseWindow, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, session, shell } from 'electron';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copiedCards, describeChanges, forAgent } from './changes.js';
-import { AGENTS, HEADER, addAgent, computeLayout, defaultTree, dropAt, move, normalize, panelsIn, remove, resize } from './layout.js';
+import { copiedCards, describeChanges, forAgent, pageCard } from './changes.js';
+import { AGENTS, HEADER, addAgent, closeWeb, computeLayout, defaultTree, dropAt, move, normalize, openWeb, panelsIn, remove, resize } from './layout.js';
+import { addressFor, isPage, leavesGraph, opensInPanel } from './web.js';
 
 const TWILITE = { Live: 'https://twilite.zone/', Dev: 'https://dev.twilite.zone/' };
 // What an agent panel can show. Add one here and it appears in the list.
@@ -31,6 +34,8 @@ const savedFile = () => path.join(app.getPath('userData'), 'layout.json');
 let window = null;
 let frame = null;
 let graph = null;
+let web = null; // the web panel's page, made on first use and kept, so Back still works after closing
+let focusAddress = false; // the address box should take the typing
 const pages = new Map(); // "panel:AI" -> view, made on first use and kept, so each conversation stays as it was
 let state = normalize();
 let microphone = []; // sites you have let use the microphone
@@ -46,6 +51,7 @@ const load = () => {
   try {
     const saved = JSON.parse(fs.readFileSync(savedFile(), 'utf8'));
     state = normalize(saved, NAMES);
+    state = { ...state, tree: closeWeb(state.tree), maximized: state.maximized === 'web' ? null : state.maximized }; // it would open empty
     microphone = Array.isArray(saved.microphone) ? saved.microphone : [];
     welcome = saved.welcome === true;
   } catch { welcome = true; /* nothing saved yet */ }
@@ -82,11 +88,17 @@ const ask = async (permission, address, kinds) => {
   return allowed(permission, address, kinds);
 };
 
-// A window a page opens (a sign-in, a link) has no address bar here, so its title says which site it is.
+// A link meant for a new tab opens in the web panel. A window a page pops up (a sign-in) has no address bar, so its title says which site it is.
 const guard = (contents) => {
-  contents.setWindowOpenHandler(({ url }) => (isWeb(url) || url === 'about:blank'
-    ? { action: 'allow', overrideBrowserWindowOptions: { width: 560, height: 760, autoHideMenuBar: true } }
-    : { action: 'deny' }));
+  contents.setWindowOpenHandler(({ url, disposition }) => {
+    if (opensInPanel(url, disposition)) {
+      setImmediate(() => browse(url));
+      return { action: 'deny' };
+    }
+    return isWeb(url) || url === 'about:blank'
+      ? { action: 'allow', overrideBrowserWindowOptions: { width: 560, height: 760, autoHideMenuBar: true } }
+      : { action: 'deny' };
+  });
   contents.on('did-create-window', (child) => {
     const name = () => child.setTitle(`${originOf(child.webContents.getURL()) || 'New window'} · Twilite`);
     child.on('page-title-updated', (event) => { event.preventDefault(); name(); });
@@ -99,7 +111,7 @@ const makePage = (url) => {
   const view = new WebContentsView({ webPreferences: { partition: PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false } });
   guard(view.webContents);
   window.contentView.addChildView(view);
-  view.webContents.loadURL(url);
+  if (url) view.webContents.loadURL(url);
   return view;
 };
 
@@ -114,9 +126,19 @@ const agentPage = (index) => {
   return pages.get(key);
 };
 
-const under = (rect) => ({ x: rect.x, y: rect.y + HEADER, width: rect.width, height: Math.max(0, rect.height - HEADER) });
+const webPage = () => {
+  if (!web) {
+    web = makePage('');
+    const contents = web.webContents;
+    for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading']) contents.on(event, () => { if (!moving) apply(); });
+    contents.on('did-fail-load', (_event, code, _description, url, mainFrame) => { if (mainFrame && code !== -3) say(`Could not open ${url}`); });
+  }
+  return web.webContents;
+};
+
+const under = (rect, bar = HEADER) => ({ x: rect.x, y: rect.y + bar, width: rect.width, height: Math.max(0, rect.height - bar) });
 const indexOf = (panel) => AGENTS.indexOf(panel);
-const openAgents = () => panelsIn(state.tree).filter((panel) => panel !== 'graph');
+const openAgents = () => panelsIn(state.tree).filter((panel) => AGENTS.includes(panel));
 
 const apply = () => {
   if (!window) return;
@@ -124,7 +146,7 @@ const apply = () => {
   const layout = computeLayout(state, width, height);
   frame.setBounds({ x: 0, y: 0, width, height });
   if (welcome) {
-    for (const view of [graph, ...pages.values()]) view.setVisible(false);
+    for (const view of [graph, web, ...pages.values()]) view?.setVisible(false);
     frame.webContents.send('state', { welcome: true, names: NAMES });
     return;
   }
@@ -139,7 +161,15 @@ const apply = () => {
     shown.add(view);
   }
   for (const view of pages.values()) view.setVisible(shown.has(view));
-  frame.webContents.send('state', { ...state, layout, names: NAMES, agents: openAgents().length, preview: moving?.drop?.preview || null, offer, note });
+  if (layout.panels.web) {
+    webPage();
+    web.setBounds(under(layout.panels.web, HEADER * 2)); // it has a second bar, for the address
+  }
+  web?.setVisible(Boolean(layout.panels.web));
+  const history = web?.webContents.navigationHistory;
+  const page = { url: web?.webContents.getURL() || '', back: Boolean(history?.canGoBack()), forward: Boolean(history?.canGoForward()), focus: focusAddress };
+  focusAddress = false;
+  frame.webContents.send('state', { ...state, layout, names: NAMES, agents: openAgents().length, preview: moving?.drop?.preview || null, offer, note, web: page });
 };
 
 const change = (patch) => { welcome = false; state = normalize({ ...state, ...patch }, NAMES); apply(); save(); };
@@ -152,6 +182,21 @@ const showAi = (name) => {
   const panel = usedPanel();
   if (state.maximized && state.maximized !== panel) state = { ...state, maximized: null };
   setAi(indexOf(panel), name);
+};
+
+const showWeb = () => {
+  if (!panelsIn(state.tree).includes('web')) change({ tree: openWeb(state.tree), maximized: null });
+  else if (welcome || (state.maximized && state.maximized !== 'web')) change({ maximized: null });
+};
+const browse = (url) => {
+  showWeb();
+  webPage().loadURL(url).catch(() => {}); // a failure is said by did-fail-load
+};
+const typeAddress = () => {
+  showWeb();
+  focusAddress = true;
+  frame.webContents.focus();
+  apply();
 };
 
 const say = (text) => {
@@ -174,15 +219,39 @@ const look = async () => {
   if (!moving) apply();
 };
 
+// a field left focused in the graph would swallow a paste as text
+const pasteIntoGraph = async () => {
+  if (state.maximized && state.maximized !== 'graph') change({ maximized: null });
+  graph.webContents.focus();
+  await graph.webContents.executeJavaScript("document.activeElement?.matches?.('input, textarea, [contenteditable=true]') && document.activeElement.blur()");
+  graph.webContents.paste();
+};
+
+// Pastes the change that makes a Web Page card, and says so only if the card is there. Your copied text is put back afterwards.
+const addPage = async () => {
+  const url = web?.webContents.getURL();
+  if (!isPage(url)) return;
+  const mine = await clipboard.readText();
+  const text = pageCard(url, web.webContents.getTitle(), crypto.randomUUID());
+  const { id } = JSON.parse(text).commands[0].nodes[0];
+  seen = text;
+  offer = null;
+  await clipboard.writeText(text);
+  await pasteIntoGraph();
+  await wait(1500);
+  if (mine) {
+    seen = mine;
+    await clipboard.writeText(mine);
+  }
+  const there = await graph.webContents.executeJavaScript(`Boolean(window.graphAPI?.getNodes?.().some((node) => node.id === ${JSON.stringify(id)}))`).catch(() => false);
+  say(there ? 'Page added to the graph. Undo takes it back.' : 'The page was not added. The graph may say why.');
+};
+
 // The editor's own paste does the work, so this is the same as pasting by hand, and undo takes it back.
 const applyChanges = async () => {
   if (!offer) return;
-  if (state.maximized && state.maximized !== 'graph') change({ maximized: null });
   offer = null;
-  graph.webContents.focus();
-  // a field left focused in the graph would swallow the paste as text
-  await graph.webContents.executeJavaScript("document.activeElement?.matches?.('input, textarea, [contenteditable=true]') && document.activeElement.blur()");
-  graph.webContents.paste();
+  await pasteIntoGraph();
   apply();
 };
 
@@ -253,6 +322,12 @@ const forgetEverything = async () => {
     view.webContents.close();
   }
   pages.clear();
+  if (web) {
+    window.contentView.removeChildView(web);
+    web.webContents.close();
+    web = null;
+    state = { ...state, tree: closeWeb(state.tree), maximized: null };
+  }
   const own = session.fromPartition(PARTITION);
   await graph.webContents.loadURL('about:blank');
   await own.clearStorageData();
@@ -294,6 +369,14 @@ const fromFrame = (message = {}) => {
   else if (type === 'apply') applyChanges();
   else if (type === 'dismiss') { offer = null; apply(); }
   else if (type === 'copy') copyForAgent();
+  else if (type === 'open-web') typeAddress();
+  else if (type === 'go' && addressFor(value)) { browse(addressFor(value)); webPage().focus(); }
+  else if (type === 'back') web?.webContents.navigationHistory.goBack();
+  else if (type === 'forward') web?.webContents.navigationHistory.goForward();
+  else if (type === 'web-reload') web?.webContents.reload();
+  else if (type === 'add-page') addPage();
+  else if (type === 'outside') { if (isPage(web?.webContents.getURL())) shell.openExternal(web.webContents.getURL()); }
+  else if (type === 'close-web') change({ tree: closeWeb(state.tree), maximized: null });
   else if (type === 'drag-start') lift();
   else if (type === 'resize') { state = { ...state, tree: resize(state.tree, message.divider, point, width, height) }; apply(); }
   else if (type === 'move') { moving = { panel, drop: dropAt(state, panel, point, width, height) }; apply(); }
@@ -305,7 +388,7 @@ const fromFrame = (message = {}) => {
 };
 
 const focused = () => BrowserWindow.getFocusedWindow()?.webContents
-  || [graph, ...pages.values()].find((view) => view.webContents.isFocused())?.webContents
+  || [graph, web, ...pages.values()].find((view) => view?.webContents.isFocused())?.webContents
   || graph.webContents;
 
 const menu = () => Menu.buildFromTemplate([
@@ -330,6 +413,7 @@ const menu = () => Menu.buildFromTemplate([
   ] },
   { role: 'editMenu' },
   { label: 'View', submenu: [
+    { label: 'Web panel: type an address', accelerator: 'CmdOrCtrl+L', click: typeAddress },
     { label: 'Back', accelerator: 'Alt+Left', click: () => focused().navigationHistory.goBack() },
     { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => focused().reload() },
     { label: 'Developer tools', accelerator: 'CmdOrCtrl+Shift+I', click: () => focused().toggleDevTools() }
@@ -364,6 +448,22 @@ const takeShots = async () => {
   fs.mkdirSync(shotDir, { recursive: true });
   if (option('try')) { welcome = false; apply(); await tryOut(option('try')); }
   if (option('pick')) { fromFrame({ type: 'pick', value: option('pick') }); await wait(8000); }
+  if (option('web')) {
+    welcome = false;
+    apply();
+    // as Twilite's own links do: one for a new tab, then one that would replace the graph
+    await graph.webContents.executeJavaScript(`void window.open(${JSON.stringify(option('web'))}, '_blank', 'noopener,noreferrer')`, true);
+    await wait(5000);
+    console.log('new tab link: web', web?.webContents.getURL(), 'graph', graph.webContents.getURL());
+    await graph.webContents.executeJavaScript("void (window.location.href = 'https://example.org/')", true);
+    await wait(5000);
+    console.log('same tab link: web', web?.webContents.getURL(), 'graph', graph.webContents.getURL());
+    await addPage();
+    await wait(6000);
+    await picture('added', graph);
+    await picture('web', web);
+    console.log('note', note);
+  }
   if (process.argv.includes('--forget') && option('profile')) {
     const own = session.fromPartition(PARTITION);
     await own.cookies.set({ url: 'https://example.com/', name: 'try', value: '1', expirationDate: Date.now() / 1000 + 600 });
@@ -412,6 +512,11 @@ app.whenReady().then(() => {
   frame.webContents.on('did-finish-load', apply);
 
   graph = makePage(TWILITE.Live);
+  graph.webContents.on('will-navigate', (event) => {
+    if (!leavesGraph(graph.webContents.getURL(), event.url, Object.values(TWILITE).map(originOf))) return;
+    event.preventDefault();
+    browse(event.url);
+  });
   window.on('resize', apply);
   window.on('closed', () => { window = null; app.quit(); });
   frame.webContents.loadFile(path.join(here, 'frame.html'));
