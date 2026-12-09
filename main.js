@@ -107,6 +107,70 @@ const guard = (contents) => {
   });
 };
 
+// Embedded browser pages do not get Chromium's browser context menu automatically.
+// Keep the graph's own right-click handling untouched. Target the originating
+// webContents, not whichever pane happens to be focused when a menu item is used.
+const browserContextMenu = (contents) => {
+  contents.on('context-menu', (_event, params) => {
+    if (!window || window.isDestroyed() || contents.isDestroyed()) return;
+    const flags = params.editFlags || {};
+    const items = [];
+    const group = (entries) => {
+      if (!entries.length) return;
+      if (items.length) items.push({ type: 'separator' });
+      items.push(...entries);
+    };
+    const action = (label, enabled, run) => ({
+      label, enabled: Boolean(enabled),
+      click: () => { if (!contents.isDestroyed()) run(); }
+    });
+
+    if (params.isEditable && params.misspelledWord) {
+      const suggestions = (params.dictionarySuggestions || []).slice(0, 6);
+      group([
+        ...suggestions.map((word) => action(word.replaceAll('&', '&&'), true, () => contents.replaceMisspelling(word))),
+        ...(!suggestions.length ? [{ label: 'No spelling suggestions', enabled: false }] : []),
+        action('Add to dictionary', true, () => contents.session.addWordToSpellCheckerDictionary(params.misspelledWord))
+      ]);
+    }
+
+    if (params.isEditable) {
+      group([
+        action('Undo', flags.canUndo, () => contents.undo()),
+        action('Redo', flags.canRedo, () => contents.redo())
+      ]);
+      group([
+        action('Cut', flags.canCut, () => contents.cut()),
+        action('Copy', flags.canCopy, () => contents.copy()),
+        action('Paste', flags.canPaste, () => contents.paste()),
+        action('Select All', flags.canSelectAll, () => contents.selectAll())
+      ]);
+    } else {
+      group([
+        ...(flags.canCopy ? [action('Copy', true, () => contents.copy())] : []),
+        action('Select All', flags.canSelectAll, () => contents.selectAll())
+      ]);
+    }
+
+    if (params.linkURL) {
+      group([
+        ...(isWeb(params.linkURL) ? [action('Open link in web panel', true, () => browse(params.linkURL))] : []),
+        action('Copy link address', true, () => clipboard.writeText(params.linkURL))
+      ]);
+    }
+
+    const history = contents.navigationHistory;
+    group([
+      action('Back', history.canGoBack(), () => { if (history.canGoBack()) history.goBack(); }),
+      action('Forward', history.canGoForward(), () => { if (history.canGoForward()) history.goForward(); }),
+      action('Reload', true, () => contents.reload())
+    ]);
+    // Let Electron position the popup at the pointer, avoiding view-local
+    // coordinates (which are offset by the pane's position in the BaseWindow).
+    Menu.buildFromTemplate(items).popup({ window, sourceType: params.menuSourceType });
+  });
+};
+
 const makePage = (url) => {
   const view = new WebContentsView({ webPreferences: { partition: PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false } });
   guard(view.webContents);
@@ -120,6 +184,7 @@ const agentPage = (index) => {
   const key = `${index}:${name}`;
   if (!pages.has(key)) {
     const view = makePage(AIS[name]);
+    browserContextMenu(view.webContents);
     view.webContents.on('focus', () => { lastAgent = index; });
     pages.set(key, view);
   }
@@ -130,6 +195,7 @@ const webPage = () => {
   if (!web) {
     web = makePage('');
     const contents = web.webContents;
+    browserContextMenu(contents);
     for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading']) contents.on(event, () => { if (!moving) apply(); });
     contents.on('did-fail-load', (_event, code, _description, url, mainFrame) => { if (mainFrame && code !== -3) say(`Could not open ${url}`); });
   }
