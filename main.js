@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copiedCards, describeChanges, forAgent, pageCard } from './changes.js';
+import { copiedCards, describeChanges, forAgent, PAGE_CLASS_REF, pageCard } from './changes.js';
 import { AGENTS, HEADER, addAgent, closeWeb, computeLayout, defaultTree, dropAt, move, normalize, openWeb, panelsIn, remove, resize } from './layout.js';
 import { addressFor, isPage, leavesGraph, opensInPanel } from './web.js';
 
@@ -39,6 +39,7 @@ let focusAddress = false; // the address box should take the typing
 const pages = new Map(); // "panel:AI" -> view, made on first use and kept, so each conversation stays as it was
 let state = normalize();
 let microphone = []; // sites you have let use the microphone
+let leaving = false; // the graph page may go without asking
 let lastAgent = 0;
 let moving = null; // the panel being dragged, and where it would land
 let welcome = false; // the first-run question, which covers the panels until answered
@@ -298,7 +299,9 @@ const addPage = async () => {
   const url = web?.webContents.getURL();
   if (!isPage(url)) return;
   const mine = await clipboard.readText();
-  const text = pageCard(url, web.webContents.getTitle(), crypto.randomUUID());
+  const imported = await graph.webContents.executeJavaScript(`Boolean(window.graphAPI?.getNodes?.().some((node) => node.type === 'import'
+    && (node.data?.bridge?.ref === ${JSON.stringify(PAGE_CLASS_REF)} || ['graph', 'library'].includes(node.data?.bridge?.resourceKind))))`).catch(() => false);
+  const text = pageCard(url, web.webContents.getTitle(), crypto.randomUUID(), { withImport: !imported });
   const { id } = JSON.parse(text).commands[0].nodes[0];
   seen = text;
   offer = null;
@@ -395,7 +398,9 @@ const forgetEverything = async () => {
     state = { ...state, tree: closeWeb(state.tree), maximized: null };
   }
   const own = session.fromPartition(PARTITION);
+  leaving = true;
   await graph.webContents.loadURL('about:blank');
+  leaving = false;
   await own.clearStorageData();
   await own.clearAuthCache();
   await own.clearCache();
@@ -578,6 +583,16 @@ app.whenReady().then(() => {
   frame.webContents.on('did-finish-load', apply);
 
   graph = makePage(TWILITE.Live);
+  // Twilite asks to be kept open while there are unsaved changes. Electron shows no question of its own, so without this the
+  // site menu and Reload would do nothing and say nothing.
+  graph.webContents.on('will-prevent-unload', (event) => {
+    const leave = leaving || dialog.showMessageBoxSync(window, {
+      type: 'warning', buttons: ['Stay', 'Leave without saving'], defaultId: 0, cancelId: 0,
+      message: 'Your graph has unsaved changes.',
+      detail: 'Leaving or reloading this page can lose them. Stay, save, and then try again.'
+    }) === 1;
+    if (leave) event.preventDefault(); // in Electron this lets the page go
+  });
   graph.webContents.on('will-navigate', (event) => {
     if (!leavesGraph(graph.webContents.getURL(), event.url, Object.values(TWILITE).map(originOf))) return;
     event.preventDefault();

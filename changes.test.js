@@ -54,3 +54,10 @@ test('a web page becomes one card, named for the page or else the site', () => {
   assert.equal(JSON.parse(text).commands[0].nodes[0].label, 'Trams');
   assert.equal(JSON.parse(pageCard('https://www.example.com/a', ' ', 'id2')).commands[0].nodes[0].label, 'example.com');
 });
+
+test('a graph that does not import the class gets the import with the card', () => {
+  const nodes = JSON.parse(pageCard('https://example.com/', 'A', 'id3', { withImport: true })).commands[0].nodes;
+  assert.deepEqual(nodes.map((node) => node.type), ['web-page', 'import']);
+  assert.equal(nodes[1].data.bridge.ref, nodes[0].data.classRef);
+  assert.equal(describeChanges(pageCard('https://example.com/', 'A', 'id4', { withImport: true })).summary, '1 new card');
+});

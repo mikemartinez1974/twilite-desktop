@@ -105,16 +105,21 @@ export function forAgent(copy) {
 }
 
 // The change that saves a web page as a card: what the editor makes for a pasted address (createWebPageNode), named for the page.
-export function pageCard(url, title, id) {
+export const PAGE_CLASS_REF = 'tlz://twilite.zone/library/classes/nodes/web-page.node-class.node';
+
+// `withImport` brings the class's import too, for a graph that has none yet: a graph may only use a class it imports.
+export function pageCard(url, title, id, { withImport = false } = {}) {
   const host = new URL(url).hostname.replace(/^www\./, '');
   const name = String(title || '').trim() || host;
+  const bridge = { id: `${id}-class`, type: 'import', label: 'Web Page class', width: 320, height: 140,
+    data: { bridge: { ref: PAGE_CLASS_REF, resourceKind: 'node-class', key: 'web-page', scope: 'focused-graph', grants: ['read', 'create', 'update'] } } };
   return JSON.stringify({ action: 'transaction', commands: [{ action: 'createNodes', nodes: [{
     id, type: 'web-page', label: name, width: 560, height: 420, visible: true, showLabel: false, resizable: true,
     data: {
-      classRef: 'tlz://twilite.zone/library/classes/nodes/web-page.node-class.node',
+      classRef: PAGE_CLASS_REF,
       title: name, url, frame: { status: 'unchecked', reason: '', url: '' }, players: {}, presentation: { baseLevel: 'detail' }
     }
-  }] }] });
+  }, ...(withImport ? [bridge] : [])] }] });
 }
 
 // How many cards the graph put on the clipboard, or null if this is not its copy.
