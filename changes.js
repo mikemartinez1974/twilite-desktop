@@ -122,6 +122,14 @@ export function pageCard(url, title, id, { withImport = false } = {}) {
   }, ...(withImport ? [bridge] : [])] }] });
 }
 
+// The guide for an AI, as the graph's guide button copies it: the short handshake, or the full guide ending on its closing line
+// (twilite's onboardingPrompt.js). Looked for before changes, since the guide holds example changes of its own.
+export function isGuide(text) {
+  const value = String(text || '').trim();
+  return (value.startsWith("I'm using Twilite, a tool") && value.includes('/library/documentation/guide/core.md'))
+    || value.endsWith('Do not write a graph until I ask for one, or you have offered one and I have said yes.');
+}
+
 // How many cards the graph put on the clipboard, or null if this is not its copy.
 export function copiedCards(text) {
   const payload = parse(String(text || '').trim());

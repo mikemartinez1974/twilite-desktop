@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copiedCards, describeChanges, forAgent, pageCard } from './changes.js';
+import fs from 'node:fs';
+import { copiedCards, describeChanges, forAgent, isGuide, pageCard } from './changes.js';
 
 const reply = (command) => `Here are your tasks.\n\n\`\`\`json\n${JSON.stringify(command, null, 2)}\n\`\`\`\n\nSay if you want more.`;
 
@@ -60,4 +61,11 @@ test('a graph that does not import the class gets the import with the card', () 
   assert.deepEqual(nodes.map((node) => node.type), ['web-page', 'import']);
   assert.equal(nodes[1].data.bridge.ref, nodes[0].data.classRef);
   assert.equal(describeChanges(pageCard('https://example.com/', 'A', 'id4', { withImport: true })).summary, '1 new card');
+});
+
+test('the guide for an AI is told apart from other copied text', () => {
+  const short = fs.readFileSync(new URL('../twilite/public/library/documentation/guide/handshake.md', import.meta.url), 'utf8');
+  assert.equal(isGuide(short), true);
+  assert.equal(isGuide('Some guide.\n\n---\n\nThat was the guide to Twilite. Do not write a graph until I ask for one, or you have offered one and I have said yes.\n'), true);
+  for (const text of ['', 'hello', 'I was told: ' + short, '{"action":"clearGraph"}']) assert.equal(isGuide(text), false);
 });

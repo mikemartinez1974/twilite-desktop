@@ -1,5 +1,5 @@
 // Phase 1 prototype: the hosted Twilite in a graph panel, with up to two agent panels and a web panel beside it. Nothing here sends a message or reads a chat.
-// Selected cards go into a chat's message box when you ask, and you send them.
+// Selected cards go into a chat's message box when you ask, and you send them. So does the guide, when you click the graph's guide button.
 // Graph changes you copy are offered to the graph (changes.js), and pasted only when you press Apply.
 //
 //   npm start
@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copiedCards, describeChanges, forAgent, PAGE_CLASS_REF, pageCard } from './changes.js';
+import { copiedCards, describeChanges, forAgent, isGuide, PAGE_CLASS_REF, pageCard } from './changes.js';
 import { AGENTS, HEADER, addAgent, closeWeb, computeLayout, defaultTree, dropAt, move, normalize, openWeb, panelsIn, remove, resize } from './layout.js';
 import { addressFor, isPage, leavesGraph, opensInPanel } from './web.js';
 
@@ -277,8 +277,16 @@ const say = (text) => {
 const look = async () => {
   const text = await clipboard.readText();
   if (text === seen) return;
-  const first = seen === null;
+  const before = seen;
+  const first = before === null;
   seen = text;
+  if (isGuide(text)) {
+    offer = null;
+    // one left from before the app opened is cleared, so that the guide button is still seen to copy it again
+    if (first) { seen = ''; await clipboard.writeText(''); }
+    else if (!welcome) await guideToChat(text, before);
+    return;
+  }
   const next = first ? null : describeChanges(text);
   if (!next && !offer) return;
   offer = next;
@@ -365,23 +373,48 @@ const copyForAgent = async () => {
   offer = null;
   await clipboard.writeText(text);
   const many = `${cards} card${cards === 1 ? '' : 's'}`;
+  const { name, found } = await pasteIntoChat();
+  if (!found) {
+    say(`Copied ${many}. Click the ${name} message box and press Ctrl+V.`);
+    return;
+  }
+  // some chats cut a long paste short without saying so
+  say(text.length > 30000
+    ? `That is a lot of text. Check that it all reached ${name}, or select fewer cards.`
+    : `${many} put in ${name}. Add what you want, then send.`);
+};
+
+// Pastes what is on the clipboard into the message box of the agent panel you used last. Nothing is sent.
+const pasteIntoChat = async () => {
   if (!openAgents().length) add();
   else if (state.maximized) change({ maximized: null });
   const panel = usedPanel();
   const name = state.ais[indexOf(panel)];
   const page = agentPage(indexOf(panel)).webContents;
   const found = !page.isLoading() && await page.executeJavaScript(FIND_BOX).catch(() => false);
+  if (found) {
+    page.focus();
+    await wait(100);
+    page.paste();
+  }
+  return { name, found };
+};
+
+// The guide button's copy goes on to the chat. Your earlier clipboard text is put back, so that the next click, for a new chat, is seen too.
+const guideToChat = async (guide, mine) => {
+  const { name, found } = await pasteIntoChat();
   if (!found) {
-    say(`Copied ${many}. Click the ${name} message box and press Ctrl+V.`);
+    say(`Guide copied. Click the ${name} message box and press Ctrl+V.`);
+    // left there for you to paste, a line longer, so that the next click of the button is still seen as new
+    seen = `${guide}\n`;
+    await clipboard.writeText(seen);
     return;
   }
-  page.focus();
-  await wait(100);
-  page.paste();
-  // some chats cut a long paste short without saying so
-  say(text.length > 30000
-    ? `That is a lot of text. Check that it all reached ${name}, or select fewer cards.`
-    : `${many} put in ${name}. Add what you want, then send.`);
+  say(guide.length > 30000 ? `The full guide is long. Check that it all reached ${name}, then send it.` : `The guide is in ${name}. Send it.`);
+  await wait(1500);
+  if (await clipboard.readText() !== guide) return; // you have copied something else since
+  await clipboard.writeText(mine);
+  seen = mine;
 };
 
 // Every sign-in and everything the sites stored in this app. Your own browser is not touched.
@@ -497,9 +530,17 @@ const picture = async (name, view) => fs.writeFileSync(path.join(shotDir, `${nam
 const tryOut = async (file) => {
   const mine = await clipboard.readText();
   await look();
-  await clipboard.writeText(fs.readFileSync(file, 'utf8'));
+  const given = fs.readFileSync(file, 'utf8');
+  if (isGuide(given)) await wait(10000); // the chat has to load before anything can be put in it
+  await clipboard.writeText(given);
   await look();
   await wait(1000);
+  if (isGuide(given)) {
+    console.log('note', note);
+    await picture('guide', agentPage(indexOf(usedPanel())));
+    await clipboard.writeText(mine);
+    return;
+  }
   console.log('offer', JSON.stringify(offer));
   await picture('offer', frame);
   await applyChanges();
