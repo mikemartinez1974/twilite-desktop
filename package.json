@@ -1,6 +1,6 @@
 {
   "name": "twilite-desktop",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "license": "UNLICENSED",
   "description": "Twilite on the desktop: your graph with a chatbot beside it.",
@@ -8,7 +8,8 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "installer": "electron-builder --win --publish never"
+    "installer": "electron-builder --win --publish never",
+    "release": "powershell -NoProfile -File release.ps1"
   },
   "devDependencies": {
     "electron": "^45.4.1",
@@ -23,6 +24,7 @@
       "changes.js",
       "layout.js",
       "web.js",
+      "updates.js",
       "frame.html",
       "frame.js",
       "frame-preload.cjs",
@@ -35,8 +37,16 @@
       "target": "nsis",
       "icon": "icon.ico"
     },
+    "publish": {
+      "provider": "github",
+      "owner": "mikemartinez1974",
+      "repo": "twilite-desktop"
+    },
     "nsis": {
       "artifactName": "Twilite-Setup-${version}.${ext}"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

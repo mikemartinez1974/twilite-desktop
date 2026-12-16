@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url';
 import { copiedCards, describeChanges, forAgent, isGuide, PAGE_CLASS_REF, pageCard } from './changes.js';
 import { AGENTS, HEADER, addAgent, closeWeb, computeLayout, defaultTree, dropAt, move, normalize, openWeb, panelsIn, remove, resize } from './layout.js';
 import { addressFor, isPage, leavesGraph, opensInPanel } from './web.js';
+import electronUpdater from 'electron-updater';
+import { createUpdates } from './updates.js';
 
 const TWILITE = { Live: 'https://twilite.zone/', Dev: 'https://dev.twilite.zone/' };
 // What an agent panel can show. Add one here and it appears in the list.
@@ -38,6 +40,7 @@ let web = null; // the web panel's page, made on first use and kept, so Back sti
 let focusAddress = false; // the address box should take the typing
 const pages = new Map(); // "panel:AI" -> view, made on first use and kept, so each conversation stays as it was
 let state = normalize();
+let updates = null; // made once the window exists
 let microphone = []; // sites you have let use the microphone
 let leaving = false; // the graph page may go without asking
 let lastAgent = 0;
@@ -499,6 +502,8 @@ const menu = () => Menu.buildFromTemplate([
   { label: 'Graph', submenu: [
     ...Object.entries(TWILITE).map(([name, url]) => ({ label: `Open the ${name.toLowerCase()} site`, click: () => graph.webContents.loadURL(url) })),
     { type: 'separator' },
+    { label: 'Check for updates…', click: () => updates?.check({ asked: true }) },
+    { type: 'separator' },
     { role: 'quit' }
   ] },
   { label: 'Agents', submenu: [
@@ -616,6 +621,8 @@ app.whenReady().then(() => {
   own.setPermissionCheckHandler((_contents, permission, origin, details) => allowed(permission, origin, details?.mediaType ? [details.mediaType] : []));
 
   window = new BaseWindow({ width: 1600, height: 950, minWidth: 900, minHeight: 500, title: 'Twilite', icon: path.join(here, 'icon.ico'), backgroundColor: '#0f0b1d' });
+  updates = createUpdates({ updater: electronUpdater.autoUpdater, dialog, getWindow: () => window, version: app.getVersion(), installed: app.isPackaged && !shotDir && !option('profile'),
+    log: (message) => console.log(`[updates] ${message}`) });
   Menu.setApplicationMenu(menu());
 
   frame = new WebContentsView({ webPreferences: { preload: path.join(here, 'frame-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
@@ -645,6 +652,7 @@ app.whenReady().then(() => {
   if (shotDir) setTimeout(takeShots, 20000);
   else {
     window.maximize();
+    updates.start();
     look();
     setInterval(() => { if (window?.isFocused()) look(); }, 600);
   }

@@ -53,7 +53,7 @@ While the app is the window in front it looks at what you copy, to spot graph ch
 
 An AI's own site may use the microphone once you allow it; the Agents menu can forget that. The Graph menu switches between the live and dev sites. Sign-ins are kept in the app's own store, apart from your browser.
 
-The app puts text in a chat only when you press Add to chat. It never sends a message or reads a chat. It is not signed or self-updating yet.
+The app puts text in a chat only when you press Add to chat. It never sends a message or reads a chat. It is not signed yet. The installed app keeps itself up to date (see **Updates**).
 
 ## The installer
 
@@ -64,3 +64,9 @@ npm run installer
 This writes `dist/Twilite-Setup-<version>.exe`, for Windows, installed for one person with no questions asked. It is unsigned, so Windows warns before running it (**More info**, then **Run anyway**). Installing it also replaces the desktop shortcut above with one to the installed program, which does not change when the code here does. On this computer both use the same sign-ins and layout, and only one runs at a time.
 
 Files: `main.js` (windows, panels, permissions), `layout.js` (where things go), `web.js` (which links the web panel takes), `changes.js` (what copied text would change; both tested by `node --test`, which also checks every script can be read and is in the installer), `frame.html` and `frame.js` (the bars and dividers).
+
+## Updates
+
+The installed app looks for a newer release on GitHub a little after it opens, and every six hours after that. A newer one downloads in the background. When it is ready you are asked **Restart and update** or **Later**; the app never restarts on its own, and on Later it installs the next time you quit. **Graph, Check for updates…** asks right away and says what it found. A copy run from the source folder, or with `--profile`, never checks.
+
+To publish a version: raise `version` in `package.json`, commit and push, then run `npm run release -- -Notes "what changed"`. It builds the installer and creates the GitHub release with the installer and the two small files the app reads (`latest.yml` and the `.blockmap`). An installed copy only finds a release that has them, and only versions from 0.0.2 on can update themselves; a 0.0.1 install needs one manual reinstall.
