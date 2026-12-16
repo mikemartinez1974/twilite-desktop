@@ -22,8 +22,8 @@ if ($dirty) { Write-Error "There are changes that are not committed. Commit them
 git fetch --quiet origin main
 $ahead = (git rev-list --count origin/main..HEAD | Out-String).Trim()
 if ($ahead -ne "0") { Write-Error "There are $ahead commit(s) that are not pushed. Push first (git push)."; exit 1 }
-$existing = (gh release view $tag --repo $repo 2>$null | Out-String)
-if ($existing) { Write-Error "$tag already exists. Raise the version in package.json first."; exit 1 }
+$tags = (gh release list --repo $repo --limit 200 --json tagName --jq ".[].tagName" | Out-String)
+if ($tags -split "\s+" -contains $tag) { Write-Error "$tag already exists. Raise the version in package.json first."; exit 1 }
 
 npm run installer
 if ($LASTEXITCODE -ne 0) { Write-Error "The installer did not build."; exit 1 }
