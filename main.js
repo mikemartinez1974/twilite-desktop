@@ -18,6 +18,7 @@ import { AGENTS, HEADER, addAgent, closeWeb, computeLayout, defaultTree, dropAt,
 import { addressFor, isPage, leavesGraph, opensInPanel } from './web.js';
 import electronUpdater from 'electron-updater';
 import { createUpdates } from './updates.js';
+import { showAbout } from './about.js';
 
 const TWILITE = { Live: 'https://twilite.zone/', Dev: 'https://dev.twilite.zone/' };
 // What an agent panel can show. Add one here and it appears in the list.
@@ -498,6 +499,9 @@ const focused = () => BrowserWindow.getFocusedWindow()?.webContents
   || [graph, web, ...pages.values()].find((view) => view?.webContents.isFocused())?.webContents
   || graph.webContents;
 
+const about = () => showAbout({ dialog, shell, getWindow: () => window, updates,
+  info: { version: app.getVersion(), installed: app.isPackaged && !option('profile'), electron: process.versions.electron, chrome: process.versions.chrome } });
+
 const menu = () => Menu.buildFromTemplate([
   { label: 'Graph', submenu: [
     ...Object.entries(TWILITE).map(([name, url]) => ({ label: `Open the ${name.toLowerCase()} site`, click: () => graph.webContents.loadURL(url) })),
@@ -526,6 +530,10 @@ const menu = () => Menu.buildFromTemplate([
     { label: 'Back', accelerator: 'Alt+Left', click: () => focused().navigationHistory.goBack() },
     { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => focused().reload() },
     { label: 'Developer tools', accelerator: 'CmdOrCtrl+Shift+I', click: () => focused().toggleDevTools() }
+  ] },
+  { label: 'Help', submenu: [
+    { label: `About Twilite ${app.getVersion()}`, click: about },
+    { label: 'Check for updates…', click: () => updates?.check({ asked: true }) }
   ] }
 ]);
 

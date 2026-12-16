@@ -23,7 +23,7 @@ export function createUpdates({ updater, dialog, getWindow, version, installed, 
 
   updater.on('update-not-available', () => {
     busy = false;
-    if (manual) say({ message: `Twilite ${version} is the newest version.` });
+    if (manual) say({ message: 'Twilite is up to date.', detail: `You have version ${version}, the newest one.` });
     manual = false;
   });
   updater.on('update-available', (info) => {

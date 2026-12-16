@@ -37,7 +37,8 @@ test('when you ask and there is nothing newer, it says so; when it checks by its
   const asked = setup();
   await asked.updates.check({ asked: true });
   asked.updater.emit('update-not-available');
-  assert.match(asked.said[0].message, /0\.0\.2 is the newest/);
+  assert.match(asked.said[0].message, /up to date/);
+  assert.match(asked.said[0].detail, /version 0\.0\.2/);
 });
 
 test('a finished download asks first, and restarts only on Restart', async () => {
