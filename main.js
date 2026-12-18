@@ -8,7 +8,7 @@
 //   add --web=https://example.com/ to open links from the graph in the web panel and add the page to the graph
 //   add --pick=Claude to choose on the welcome screen, or --forget (with --profile) to sign the test store out of everything
 // Dragging a panel's bar moves it; double-clicking the bar fills the window with it.
-import { app, BaseWindow, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, session, shell } from 'electron';
+import { app, BaseWindow, BrowserWindow, ClipboardItem, Menu, WebContentsView, clipboard, dialog, ipcMain, session, shell } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -48,6 +48,8 @@ let updates = null; // made once the window exists
 let microphone = []; // sites you have let use the microphone
 let leaving = false; // the graph page may go without asking
 let lastAgent = 0;
+let lastShot = 'graph'; // which of the graph and web panels you used last, for the picture
+const layoutShows = (panel) => panelsIn(state.tree).includes(panel);
 let moving = null; // the panel being dragged, and where it would land
 let welcome = false; // the first-run question, which covers the panels until answered
 let offer = null; // graph changes on the clipboard, waiting for Apply
@@ -220,6 +222,7 @@ const webPage = () => {
     web = makePage('');
     const contents = web.webContents;
     browserContextMenu(contents);
+    contents.on('focus', () => { lastShot = 'web'; });
     for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading']) contents.on(event, () => { if (!moving) apply(); });
     // the Bookmarks menu names the page it would save
     for (const event of ['did-navigate', 'did-navigate-in-page', 'page-title-updated']) contents.on(event, () => Menu.setApplicationMenu(menu()));
@@ -442,6 +445,34 @@ const guideToChat = async (guide, mine) => {
   seen = mine;
 };
 
+// A picture of the graph or web panel you used last, put in the message box of the agent panel you used last. You send it.
+const pictureForAgent = async () => {
+  try { await takePicture(); } catch (error) { console.error('picture', error); say(`Could not take the picture: ${error.message}`); }
+};
+
+const takePicture = async () => {
+  if (welcome) { say('Choose your AI first, then try again.'); return; }
+  const view = lastShot === 'web' && web && layoutShows('web') ? web : graph;
+  let image = await view.webContents.capturePage().catch(() => null);
+  if (!image || image.isEmpty()) { await wait(300); image = await view.webContents.capturePage().catch(() => null); }
+  if (!image || image.isEmpty()) { say('Could not take a picture. Show the graph or the web panel and try again.'); return; }
+  const mineText = await clipboard.readText();
+  await clipboard.write([new ClipboardItem({ 'image/png': new Blob([image.toPNG()], { type: 'image/png' }) })]);
+  seen = '';
+  offer = null;
+  const { name, found } = await pasteIntoChat();
+  if (!found) {
+    say(`Picture copied. Click the ${name} message box and press Ctrl+V.`);
+    return;
+  }
+  say(`A picture of the ${view === web ? 'web panel' : 'graph'} is in ${name}. Add what you want, then send.`);
+  await wait(1500);
+  if (await clipboard.readText() !== '') return; // you have copied something else since
+  if (mineText) await clipboard.writeText(mineText); // the picture is not kept on the clipboard; what you had before is put back (text only)
+  else await clipboard.clear();
+  seen = mineText;
+};
+
 // Every sign-in and everything the sites stored in this app. Your own browser is not touched.
 const forgetEverything = async () => {
   for (const view of pages.values()) {
@@ -498,6 +529,7 @@ const fromFrame = (message = {}) => {
   else if (type === 'apply') applyChanges();
   else if (type === 'dismiss') { offer = null; apply(); }
   else if (type === 'copy') copyForAgent();
+  else if (type === 'picture') pictureForAgent();
   else if (type === 'open-web') typeAddress();
   else if (type === 'go' && addressFor(value)) { browse(addressFor(value)); webPage().focus(); }
   else if (type === 'back') web?.webContents.navigationHistory.goBack();
@@ -569,6 +601,7 @@ const menu = () => Menu.buildFromTemplate([
     { type: 'separator' },
     { label: 'Apply copied changes to the graph', accelerator: 'CmdOrCtrl+Shift+V', click: applyChanges },
     { label: 'Put selected cards in the chat', accelerator: 'CmdOrCtrl+Shift+C', click: copyForAgent },
+    { label: 'Put a picture of the graph or web panel in the chat', accelerator: 'CmdOrCtrl+Shift+S', click: pictureForAgent },
     { type: 'separator' },
     { label: 'Add an agent panel', accelerator: 'CmdOrCtrl+Shift+A', click: add },
     { label: 'Fill the window with the graph, or restore', accelerator: 'CmdOrCtrl+Shift+H', click: () => change({ maximized: state.maximized ? null : 'graph' }) },
@@ -634,6 +667,11 @@ const takeShots = async () => {
   fs.mkdirSync(shotDir, { recursive: true });
   if (option('try')) { welcome = false; apply(); await tryOut(option('try')); }
   if (option('pick')) { fromFrame({ type: 'pick', value: option('pick') }); await wait(8000); }
+  if (option('picture')) {
+    await pictureForAgent();
+    const items = await clipboard.read();
+    console.log('picture note', note, 'clipboard types', items.map((item) => item.types.join(',')).join(' | '));
+  }
   if (option('web')) {
     welcome = false;
     apply();
@@ -702,6 +740,7 @@ app.whenReady().then(() => {
   addressContextMenu(frame.webContents);
 
   graph = makePage(TWILITE.Live);
+  graph.webContents.on('focus', () => { lastShot = 'graph'; });
   // Twilite asks to be kept open while there are unsaved changes. Electron shows no question of its own, so without this the
   // site menu and Reload would do nothing and say nothing.
   graph.webContents.on('will-prevent-unload', (event) => {

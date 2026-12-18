@@ -72,6 +72,7 @@ window.frame.onState((state) => {
         element('b', { textContent: 'Graph' }),
         element('span', { className: 'line', textContent: note, title: note }),
         button('Add to chat', "Put the selected cards in the chat's message box. You send it (Ctrl+Shift+C)", () => send({ type: 'copy' })),
+        button('📷', "Put a picture of the graph, or of the web panel if you used it last, in the chat's message box. You send it (Ctrl+Shift+S)", () => send({ type: 'picture' })),
         button('+ Agent', 'Add an agent panel', () => send({ type: 'add' }), state.agents >= 2),
         button('+ Web', 'Open the web panel (Ctrl+L)', () => send({ type: 'open-web' }))
       ];
