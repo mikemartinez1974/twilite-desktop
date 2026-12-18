@@ -538,6 +538,7 @@ const fromFrame = (message = {}) => {
   else if (type === 'add-page') addPage();
   else if (type === 'star') toggleBookmark();
   else if (type === 'star-menu') starMenu();
+  else if (type === 'bookmarks-menu') bookmarksMenu();
   else if (type === 'outside') { if (isPage(web?.webContents.getURL())) shell.openExternal(web.webContents.getURL()); }
   else if (type === 'close-web') change({ tree: closeWeb(state.tree), maximized: null });
   else if (type === 'drag-start') lift();
@@ -548,6 +549,18 @@ const fromFrame = (message = {}) => {
     moving = null;
     settle();
   }
+};
+
+// The ☰ button beside the star: the saved pages, on the web panel itself, and a way to save this one.
+const bookmarksMenu = () => {
+  const url = pageUrl();
+  Menu.buildFromTemplate([
+    { label: marks.has(bookmarks, url) ? 'Remove bookmark for this page' : 'Bookmark this page', enabled: isPage(url), click: toggleBookmark },
+    { type: 'separator' },
+    ...(bookmarks.length
+      ? bookmarks.map((item) => ({ label: marks.labelFor(item), toolTip: item.url, click: () => browse(item.url) }))
+      : [{ label: 'No bookmarks yet', enabled: false }])
+  ]).popup({ window });
 };
 
 // Right-click on the star.
@@ -562,11 +575,11 @@ const starMenu = () => {
 
 // Right-click in the address box. The box is part of the app's own frame, not a page, so it gets no menu unless one is made here.
 const addressContextMenu = (contents) => {
-  contents.on('context-menu', (_event, params) => {
+  contents.on('context-menu', async (_event, params) => {
     if (!window || window.isDestroyed() || !params.isEditable) return;
     const flags = params.editFlags || {};
     const url = pageUrl();
-    const typed = clipboard.readText().trim();
+    const typed = (await clipboard.readText()).trim(); // a promise since Electron 45
     Menu.buildFromTemplate([
       { label: 'Undo', enabled: Boolean(flags.canUndo), click: () => contents.undo() },
       { label: 'Redo', enabled: Boolean(flags.canRedo), click: () => contents.redo() },

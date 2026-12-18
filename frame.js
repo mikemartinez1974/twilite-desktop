@@ -91,7 +91,8 @@ window.frame.onState((state) => {
         button('→', 'Forward', () => send({ type: 'forward' }), !forward),
         button('⟳', 'Reload', () => send({ type: 'web-reload' }), !url),
         addressBox(url),
-        star(state.web.starred, !url));
+        star(state.web.starred, !url),
+        button('☰', 'Your bookmarks', () => send({ type: 'bookmarks-menu' })));
     } else {
       name = state.ais[Number(panel.slice(-1))];
       controls = [
