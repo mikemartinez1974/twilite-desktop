@@ -40,6 +40,13 @@ const addressBox = (url) => {
   return input;
 };
 
+// Saves this page, or takes it back. Right-click for more.
+const star = (starred, disabled) => {
+  const node = button(starred ? '★' : '☆', starred ? 'Remove bookmark (Ctrl+D)' : 'Bookmark this page (Ctrl+D)', () => send({ type: 'star' }), disabled);
+  node.addEventListener('contextmenu', (event) => { event.preventDefault(); send({ type: 'star-menu' }); });
+  return node;
+};
+
 window.frame.onState((state) => {
   const { layout, names } = state;
   if (state.welcome) {
@@ -82,7 +89,8 @@ window.frame.onState((state) => {
         button('←', 'Back (Alt+Left)', () => send({ type: 'back' }), !back),
         button('→', 'Forward', () => send({ type: 'forward' }), !forward),
         button('⟳', 'Reload', () => send({ type: 'web-reload' }), !url),
-        addressBox(url));
+        addressBox(url),
+        star(state.web.starred, !url));
     } else {
       name = state.ais[Number(panel.slice(-1))];
       controls = [

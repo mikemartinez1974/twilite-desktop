@@ -1,6 +1,6 @@
 {
   "name": "twilite-desktop",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "license": "UNLICENSED",
   "description": "Twilite on the desktop: your graph with a chatbot beside it.",
@@ -24,6 +24,7 @@
       "changes.js",
       "layout.js",
       "web.js",
+      "bookmarks.js",
       "updates.js",
       "about.js",
       "frame.html",

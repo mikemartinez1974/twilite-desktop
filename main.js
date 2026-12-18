@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { copiedCards, describeChanges, forAgent, isGuide, PAGE_CLASS_REF, pageCard } from './changes.js';
 import { AGENTS, HEADER, addAgent, closeWeb, computeLayout, defaultTree, dropAt, move, normalize, openWeb, panelsIn, remove, resize } from './layout.js';
 import { addressFor, isPage, leavesGraph, opensInPanel } from './web.js';
+import * as marks from './bookmarks.js';
 import electronUpdater from 'electron-updater';
 import { createUpdates } from './updates.js';
 import { showAbout } from './about.js';
@@ -33,6 +34,8 @@ if (option('profile')) app.setPath('userData', option('profile'));
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const savedFile = () => path.join(app.getPath('userData'), 'layout.json');
+const bookmarksFile = () => path.join(app.getPath('userData'), 'bookmarks.json');
+let bookmarks = []; // saved pages, kept apart from the layout so signing out never clears them
 
 let window = null;
 let frame = null;
@@ -64,6 +67,22 @@ const load = () => {
 const save = () => {
   fs.mkdirSync(path.dirname(savedFile()), { recursive: true });
   fs.writeFileSync(savedFile(), JSON.stringify({ ...state, microphone, welcome }, null, 2));
+};
+
+const loadBookmarks = () => {
+  try { bookmarks = marks.clean(JSON.parse(fs.readFileSync(bookmarksFile(), 'utf8'))); } catch { bookmarks = []; /* none saved yet */ }
+};
+const setBookmarks = (list) => {
+  bookmarks = list;
+  fs.mkdirSync(path.dirname(bookmarksFile()), { recursive: true });
+  fs.writeFileSync(bookmarksFile(), JSON.stringify(bookmarks, null, 2));
+  Menu.setApplicationMenu(menu());
+  apply();
+};
+const pageUrl = () => web?.webContents.getURL() || '';
+const toggleBookmark = () => {
+  const url = pageUrl();
+  if (isPage(url)) setBookmarks(marks.toggle(bookmarks, url, web.webContents.getTitle()));
 };
 
 const originOf = (address) => {
@@ -202,6 +221,8 @@ const webPage = () => {
     const contents = web.webContents;
     browserContextMenu(contents);
     for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading']) contents.on(event, () => { if (!moving) apply(); });
+    // the Bookmarks menu names the page it would save
+    for (const event of ['did-navigate', 'did-navigate-in-page', 'page-title-updated']) contents.on(event, () => Menu.setApplicationMenu(menu()));
     contents.on('did-fail-load', (_event, code, _description, url, mainFrame) => { if (mainFrame && code !== -3) say(`Could not open ${url}`); });
   }
   return web.webContents;
@@ -238,7 +259,7 @@ const apply = () => {
   }
   web?.setVisible(Boolean(layout.panels.web));
   const history = web?.webContents.navigationHistory;
-  const page = { url: web?.webContents.getURL() || '', back: Boolean(history?.canGoBack()), forward: Boolean(history?.canGoForward()), focus: focusAddress };
+  const page = { url: web?.webContents.getURL() || '', starred: marks.has(bookmarks, web?.webContents.getURL() || ''), back: Boolean(history?.canGoBack()), forward: Boolean(history?.canGoForward()), focus: focusAddress };
   focusAddress = false;
   frame.webContents.send('state', { ...state, layout, names: NAMES, agents: openAgents().length, preview: moving?.drop?.preview || null, offer, note, web: page });
 };
@@ -483,6 +504,8 @@ const fromFrame = (message = {}) => {
   else if (type === 'forward') web?.webContents.navigationHistory.goForward();
   else if (type === 'web-reload') web?.webContents.reload();
   else if (type === 'add-page') addPage();
+  else if (type === 'star') toggleBookmark();
+  else if (type === 'star-menu') starMenu();
   else if (type === 'outside') { if (isPage(web?.webContents.getURL())) shell.openExternal(web.webContents.getURL()); }
   else if (type === 'close-web') change({ tree: closeWeb(state.tree), maximized: null });
   else if (type === 'drag-start') lift();
@@ -493,6 +516,37 @@ const fromFrame = (message = {}) => {
     moving = null;
     settle();
   }
+};
+
+// Right-click on the star.
+const starMenu = () => {
+  const url = pageUrl();
+  const saved = marks.has(bookmarks, url);
+  Menu.buildFromTemplate([
+    { label: saved ? 'Remove bookmark' : 'Bookmark this page', enabled: isPage(url), click: toggleBookmark },
+    { label: 'Copy address', enabled: Boolean(url), click: () => clipboard.writeText(url) }
+  ]).popup({ window });
+};
+
+// Right-click in the address box. The box is part of the app's own frame, not a page, so it gets no menu unless one is made here.
+const addressContextMenu = (contents) => {
+  contents.on('context-menu', (_event, params) => {
+    if (!window || window.isDestroyed() || !params.isEditable) return;
+    const flags = params.editFlags || {};
+    const url = pageUrl();
+    const typed = clipboard.readText().trim();
+    Menu.buildFromTemplate([
+      { label: 'Undo', enabled: Boolean(flags.canUndo), click: () => contents.undo() },
+      { label: 'Redo', enabled: Boolean(flags.canRedo), click: () => contents.redo() },
+      { type: 'separator' },
+      { label: 'Cut', enabled: Boolean(flags.canCut), click: () => contents.cut() },
+      { label: 'Copy', enabled: Boolean(flags.canCopy), click: () => contents.copy() },
+      { label: 'Paste', enabled: Boolean(flags.canPaste), click: () => contents.paste() },
+      { label: 'Paste and go', enabled: Boolean(addressFor(typed)), click: () => fromFrame({ type: 'go', value: typed }) },
+      { label: 'Select All', enabled: Boolean(flags.canSelectAll), click: () => contents.selectAll() },
+      ...(url ? [{ type: 'separator' }, { label: 'Copy page address', click: () => clipboard.writeText(url) }] : [])
+    ]).popup({ window, sourceType: params.menuSourceType });
+  });
 };
 
 const focused = () => BrowserWindow.getFocusedWindow()?.webContents
@@ -525,6 +579,13 @@ const menu = () => Menu.buildFromTemplate([
     { label: 'Sign out of everything…', click: signOut }
   ] },
   { role: 'editMenu' },
+  { label: 'Bookmarks', submenu: [
+    { label: marks.has(bookmarks, pageUrl()) ? 'Remove bookmark for this page' : 'Bookmark this page', accelerator: 'CmdOrCtrl+D', enabled: isPage(pageUrl()), click: toggleBookmark },
+    { type: 'separator' },
+    ...(bookmarks.length
+      ? bookmarks.map((item) => ({ label: marks.labelFor(item), toolTip: item.url, click: () => browse(item.url) }))
+      : [{ label: 'No bookmarks yet', enabled: false }])
+  ] },
   { label: 'View', submenu: [
     { label: 'Web panel: type an address', accelerator: 'CmdOrCtrl+L', click: typeAddress },
     { label: 'Back', accelerator: 'Alt+Left', click: () => focused().navigationHistory.goBack() },
@@ -620,6 +681,7 @@ app.on('second-instance', () => {
 
 app.whenReady().then(() => {
   load();
+  loadBookmarks();
   if (option('agents') === '2') state = { ...state, tree: addAgent(defaultTree()), maximized: null };
 
   const own = session.fromPartition(PARTITION);
@@ -637,6 +699,7 @@ app.whenReady().then(() => {
   window.contentView.addChildView(frame);
   ipcMain.on('frame', (event, message) => { if (event.sender === frame.webContents) fromFrame(message); });
   frame.webContents.on('did-finish-load', apply);
+  addressContextMenu(frame.webContents);
 
   graph = makePage(TWILITE.Live);
   // Twilite asks to be kept open while there are unsaved changes. Electron shows no question of its own, so without this the
