@@ -40,7 +40,7 @@ let bookmarks = []; // saved pages, kept apart from the layout so signing out ne
 let window = null;
 let frame = null;
 let graph = null;
-let signingIn = false; // Connect GitHub is under way in the web panel; the graph is reloaded when it ends
+let signingIn = null; // Connect GitHub is under way in the web panel: what the panel showed before, so it can go back; the graph is reloaded when it ends
 let web = null; // the web panel's page, made on first use and kept, so Back still works after closing
 let focusAddress = false; // the address box should take the typing
 const pages = new Map(); // "panel:AI" -> view, made on first use and kept, so each conversation stays as it was
@@ -226,7 +226,11 @@ const webPage = () => {
     contents.on('focus', () => { lastShot = 'web'; });
     contents.on('did-navigate', (_event, address) => {
       if (!signingIn || !backOnTwilite(address, Object.values(TWILITE).map(originOf))) return;
-      signingIn = false;
+      const before = signingIn;
+      signingIn = null;
+      // the sign-in is done: the web panel goes back to what it showed (or closes, if it was opened only for this), and the graph picks up the sign-in
+      if (before.showing) contents.loadURL(before.url && before.url !== 'about:blank' ? before.url : 'about:blank').catch(() => {});
+      else { contents.loadURL('about:blank').catch(() => {}); change({ tree: remove(state.tree, 'web'), maximized: null }); }
       graph?.webContents.reload(); // it asks first if there is work not saved
     });
     for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading']) contents.on(event, () => { if (!moving) apply(); });
@@ -774,7 +778,7 @@ app.whenReady().then(() => {
   graph.webContents.on('will-navigate', (event) => {
     if (startsGitHubSignIn(graph.webContents.getURL(), event.url, Object.values(TWILITE).map(originOf))) {
       event.preventDefault();
-      signingIn = true;
+      signingIn = { showing: layoutShows('web'), url: web ? web.webContents.getURL() : '' };
       browse(event.url);
       return;
     }
