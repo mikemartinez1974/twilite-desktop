@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addressFor, leavesGraph, opensInPanel } from './web.js';
+import { addressFor, leavesGraph, opensInPanel, plainAgent } from './web.js';
 
 const homes = ['https://twilite.zone', 'https://dev.twilite.zone'];
 
@@ -32,4 +32,11 @@ test('the address box takes an address or a search', () => {
   assert.equal(addressFor('lisbon'), 'https://www.google.com/search?q=lisbon');
   assert.equal(addressFor('javascript:alert(1)'), 'https://www.google.com/search?q=javascript%3Aalert(1)');
   assert.equal(addressFor(''), '');
+});
+
+test('the browser string leaves out Electron and the app, and keeps everything else', () => {
+  const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) twilite-desktop/0.0.6 Chrome/156.0.8078.100 Electron/45.4.1 Safari/537.36';
+  assert.equal(plainAgent(ua), 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.100 Safari/537.36');
+  assert.equal(plainAgent('Mozilla/5.0 Chrome/156.0 Safari/537.36'), 'Mozilla/5.0 Chrome/156.0 Safari/537.36');
+  assert.equal(plainAgent(undefined), '');
 });

@@ -30,3 +30,7 @@ export const addressFor = (typed) => {
   if (!/\s/.test(text) && /^(localhost(:\d+)?|[^/?#]+\.[a-z]{2,}(:\d+)?)([/?#]|$)/i.test(text)) return `https://${text}`;
   return `${SEARCH}${encodeURIComponent(text)}`;
 };
+
+// What the app calls itself to sites. Electron's own name in the browser string is what Google and some other sign-in pages
+// refuse ("this browser may not be secure"), so every panel presents as the plain Chromium it is.
+export const plainAgent = (agent) => String(agent || '').replace(/\s+(Electron|twilite-desktop|Twilite)\/\S+/gi, '').trim();

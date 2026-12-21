@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copiedCards, describeChanges, forAgent, isGuide, PAGE_CLASS_REF, pageCard } from './changes.js';
 import { AGENTS, HEADER, addAgent, closeWeb, computeLayout, defaultTree, dropAt, move, normalize, openWeb, panelsIn, remove, resize } from './layout.js';
-import { addressFor, isPage, leavesGraph, opensInPanel } from './web.js';
+import { addressFor, isPage, leavesGraph, opensInPanel, plainAgent } from './web.js';
 import * as marks from './bookmarks.js';
 import electronUpdater from 'electron-updater';
 import { createUpdates } from './updates.js';
@@ -736,6 +736,7 @@ app.whenReady().then(() => {
   if (option('agents') === '2') state = { ...state, tree: addAgent(defaultTree()), maximized: null };
 
   const own = session.fromPartition(PARTITION);
+  own.setUserAgent(plainAgent(own.getUserAgent())); // sign-in pages turn away a browser that says it is Electron
   own.setPermissionRequestHandler((contents, permission, callback, details) => {
     ask(permission, details.requestingUrl || contents.getURL(), details.mediaTypes || []).then(callback, () => callback(false));
   });
