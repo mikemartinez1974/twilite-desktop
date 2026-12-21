@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addressFor, leavesGraph, opensInPanel, plainAgent } from './web.js';
+import { addressFor, leavesGraph, opensInPanel, plainAgent, startsGitHubSignIn, backOnTwilite } from './web.js';
 
 const homes = ['https://twilite.zone', 'https://dev.twilite.zone'];
 
@@ -39,4 +39,16 @@ test('the browser string leaves out Electron and the app, and keeps everything e
   assert.equal(plainAgent(ua), 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.100 Safari/537.36');
   assert.equal(plainAgent('Mozilla/5.0 Chrome/156.0 Safari/537.36'), 'Mozilla/5.0 Chrome/156.0 Safari/537.36');
   assert.equal(plainAgent(undefined), '');
+});
+
+test('Connect GitHub is taken to the web panel, and its end is recognised', () => {
+  const homes = ['https://twilite.zone', 'https://dev.twilite.zone'];
+  assert.ok(startsGitHubSignIn('https://twilite.zone/', 'https://twilite.zone/api/github/login?returnTo=%2F', homes));
+  assert.ok(startsGitHubSignIn('https://dev.twilite.zone/x', 'https://dev.twilite.zone/api/github/login', homes));
+  assert.ok(!startsGitHubSignIn('https://twilite.zone/', 'https://twilite.zone/api/github/logout', homes));
+  assert.ok(!startsGitHubSignIn('https://example.com/', 'https://twilite.zone/api/github/login', homes));
+  assert.ok(!startsGitHubSignIn('https://twilite.zone/', 'https://github.com/login', homes));
+  assert.ok(backOnTwilite('https://twilite.zone/?githubAuth=failed', homes));
+  assert.ok(!backOnTwilite('https://twilite.zone/api/github/callback?code=1', homes));
+  assert.ok(!backOnTwilite('https://github.com/login/oauth/authorize', homes));
 });

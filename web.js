@@ -34,3 +34,16 @@ export const addressFor = (typed) => {
 // What the app calls itself to sites. Electron's own name in the browser string is what Google and some other sign-in pages
 // refuse ("this browser may not be secure"), so every panel presents as the plain Chromium it is.
 export const plainAgent = (agent) => String(agent || '').replace(/\s+(Electron|twilite-desktop|Twilite)\/\S+/gi, '').trim();
+
+// Twilite's own "Connect GitHub" step goes out to GitHub and comes back with the sign-in. It is done in the web panel, which is a whole
+// browser, and not in the graph panel; both share one sign-in store, so the graph only has to be reloaded afterwards.
+export const startsGitHubSignIn = (from, to, homes) => {
+  const url = parts(to);
+  return Boolean(url) && isPage(to) && homes.includes(parts(from)?.origin) && homes.includes(url.origin) && /^\/api\/github\/login\/?$/.test(url.pathname);
+};
+
+// The web panel is back on Twilite itself (not on one of its /api steps): the sign-in has finished.
+export const backOnTwilite = (to, homes) => {
+  const url = parts(to);
+  return Boolean(url) && isPage(to) && homes.includes(url.origin) && !url.pathname.startsWith('/api/');
+};

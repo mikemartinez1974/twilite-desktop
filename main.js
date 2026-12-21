@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copiedCards, describeChanges, forAgent, isGuide, PAGE_CLASS_REF, pageCard } from './changes.js';
 import { AGENTS, HEADER, addAgent, closeWeb, computeLayout, defaultTree, dropAt, move, normalize, openWeb, panelsIn, remove, resize } from './layout.js';
-import { addressFor, isPage, leavesGraph, opensInPanel, plainAgent } from './web.js';
+import { addressFor, isPage, leavesGraph, opensInPanel, plainAgent, startsGitHubSignIn, backOnTwilite } from './web.js';
 import * as marks from './bookmarks.js';
 import electronUpdater from 'electron-updater';
 import { createUpdates } from './updates.js';
@@ -40,6 +40,7 @@ let bookmarks = []; // saved pages, kept apart from the layout so signing out ne
 let window = null;
 let frame = null;
 let graph = null;
+let signingIn = false; // Connect GitHub is under way in the web panel; the graph is reloaded when it ends
 let web = null; // the web panel's page, made on first use and kept, so Back still works after closing
 let focusAddress = false; // the address box should take the typing
 const pages = new Map(); // "panel:AI" -> view, made on first use and kept, so each conversation stays as it was
@@ -223,6 +224,11 @@ const webPage = () => {
     const contents = web.webContents;
     browserContextMenu(contents);
     contents.on('focus', () => { lastShot = 'web'; });
+    contents.on('did-navigate', (_event, address) => {
+      if (!signingIn || !backOnTwilite(address, Object.values(TWILITE).map(originOf))) return;
+      signingIn = false;
+      graph?.webContents.reload(); // it asks first if there is work not saved
+    });
     for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading']) contents.on(event, () => { if (!moving) apply(); });
     // the Bookmarks menu names the page it would save
     for (const event of ['did-navigate', 'did-navigate-in-page', 'page-title-updated']) contents.on(event, () => Menu.setApplicationMenu(menu()));
@@ -766,6 +772,12 @@ app.whenReady().then(() => {
     if (leave) event.preventDefault(); // in Electron this lets the page go
   });
   graph.webContents.on('will-navigate', (event) => {
+    if (startsGitHubSignIn(graph.webContents.getURL(), event.url, Object.values(TWILITE).map(originOf))) {
+      event.preventDefault();
+      signingIn = true;
+      browse(event.url);
+      return;
+    }
     if (!leavesGraph(graph.webContents.getURL(), event.url, Object.values(TWILITE).map(originOf))) return;
     event.preventDefault();
     browse(event.url);
