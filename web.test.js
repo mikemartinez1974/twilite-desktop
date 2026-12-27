@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addressFor, leavesGraph, opensInPanel, plainAgent, startsGitHubSignIn, backOnTwilite } from './web.js';
+import { addressFor, chatAt, isConversation, leavesGraph, opensInPanel, plainAgent, startsGitHubSignIn, backOnTwilite } from './web.js';
 
 const homes = ['https://twilite.zone', 'https://dev.twilite.zone'];
 
@@ -51,4 +51,25 @@ test('Connect GitHub is taken to the web panel, and its end is recognised', () =
   assert.ok(backOnTwilite('https://twilite.zone/?githubAuth=failed', homes));
   assert.ok(!backOnTwilite('https://twilite.zone/api/github/callback?code=1', homes));
   assert.ok(!backOnTwilite('https://github.com/login/oauth/authorize', homes));
+});
+
+test('a link to a conversation belongs to that AI; its front page, sign-in and other sites do not', () => {
+  const ais = { ChatGPT: 'https://chatgpt.com/', Claude: 'https://claude.ai/new', Gemini: 'https://gemini.google.com/app', Grok: 'https://grok.com/' };
+  assert.equal(chatAt('https://claude.ai/chat/abc', ais), 'Claude');
+  assert.equal(chatAt('https://chatgpt.com/c/123', ais), 'ChatGPT');
+  assert.equal(chatAt('https://chatgpt.com/share/xyz', ais), 'ChatGPT');
+  assert.equal(chatAt('https://gemini.google.com/app/9f2c', ais), 'Gemini');
+  assert.equal(chatAt('https://grok.com/chat/7', ais), 'Grok');
+  assert.equal(chatAt('https://claude.ai/login', ais), '');
+  assert.equal(chatAt('https://chatgpt.com/auth/login', ais), '');
+  assert.equal(chatAt('http://claude.ai/chat/abc', ais), '');
+  assert.equal(chatAt('https://example.com/c/1', ais), '');
+  assert.equal(chatAt('not an address', ais), '');
+  assert.ok(isConversation('https://claude.ai/chat/abc', ais));
+  assert.ok(isConversation('https://gemini.google.com/app/9f2c', ais));
+  assert.ok(!isConversation('https://claude.ai/new', ais));
+  assert.ok(!isConversation('https://claude.ai/', ais));
+  assert.ok(!isConversation('https://chatgpt.com/', ais));
+  assert.ok(!isConversation('https://gemini.google.com/app', ais));
+  assert.ok(!isConversation('https://claude.ai/login', ais));
 });

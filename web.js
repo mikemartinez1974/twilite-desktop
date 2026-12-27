@@ -47,3 +47,21 @@ export const backOnTwilite = (to, homes) => {
   const url = parts(to);
   return Boolean(url) && isPage(to) && homes.includes(url.origin) && !url.pathname.startsWith('/api/');
 };
+
+// A link to a conversation on one of the AIs' own sites belongs in an agent panel, not the web panel: it is the AI's page, and it needs the AI's sign-in.
+// `ais` is { name: home address }. The sign-in, settings and API paths of those sites are left to the web panel and the sign-in windows.
+const NOT_CHAT = /^\/(login|logout|log-in|signin|sign-in|signup|sign-up|auth|oauth|api|settings|sso|_next|static)(\/|$)/i;
+export const chatAt = (address, ais) => {
+  const url = parts(address);
+  if (!url || url.protocol !== 'https:' || NOT_CHAT.test(url.pathname)) return '';
+  return Object.keys(ais || {}).find((name) => parts(ais[name])?.hostname === url.hostname) || '';
+};
+
+// A conversation, not the AI's front page: there is nothing yet on the front page to point back to.
+export const isConversation = (address, ais) => {
+  const name = chatAt(address, ais);
+  if (!name) return false;
+  const trim = (path) => path.replace(/\/+$/, '');
+  const path = trim(parts(address).pathname);
+  return path !== trim(parts(ais[name]).pathname) && !['', '/new', '/app'].includes(path);
+};

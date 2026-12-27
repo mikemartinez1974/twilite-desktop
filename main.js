@@ -13,9 +13,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copiedCards, describeChanges, forAgent, isGuide, PAGE_CLASS_REF, pageCard } from './changes.js';
+import { CHAT_CLASS_REF, chatCard, chatDetails, copiedCards, describeChanges, forAgent, isGuide, PAGE_CLASS_REF, pageCard } from './changes.js';
 import { AGENTS, HEADER, addAgent, closeWeb, computeLayout, defaultTree, dropAt, move, normalize, openWeb, panelsIn, remove, resize } from './layout.js';
-import { addressFor, isPage, leavesGraph, opensInPanel, plainAgent, startsGitHubSignIn, backOnTwilite } from './web.js';
+import { addressFor, chatAt, isConversation, isPage, leavesGraph, opensInPanel, plainAgent, startsGitHubSignIn, backOnTwilite } from './web.js';
 import * as marks from './bookmarks.js';
 import electronUpdater from 'electron-updater';
 import { createUpdates } from './updates.js';
@@ -293,7 +293,14 @@ const showWeb = () => {
   if (!panelsIn(state.tree).includes('web')) change({ tree: openWeb(state.tree), maximized: null });
   else if (welcome || (state.maximized && state.maximized !== 'web')) change({ maximized: null });
 };
+// A link to a conversation on an AI's own site opens in an agent panel showing that AI (the one you used last, or a new one), because it is that AI's page and needs its sign-in.
+const openChat = (name, url) => {
+  showAi(name);
+  agentPage(indexOf(usedPanel())).webContents.loadURL(url).catch(() => {});
+};
 const browse = (url) => {
+  const ai = chatAt(url, AIS);
+  if (ai) { openChat(ai, url); return; }
   showWeb();
   webPage().loadURL(url).catch(() => {}); // a failure is said by did-fail-load
 };
@@ -340,14 +347,13 @@ const pasteIntoGraph = async () => {
   graph.webContents.paste();
 };
 
-// Pastes the change that makes a Web Page card, and says so only if the card is there. Your copied text is put back afterwards.
-const addPage = async () => {
-  const url = web?.webContents.getURL();
-  if (!isPage(url)) return;
+// Pastes the change that makes a card, and says so only if the card is there. Your copied text is put back afterwards.
+// `make(id, withImport)` gives the change; the class's import comes with it only for a graph that has none yet.
+const addCard = async (classRef, make, what) => {
   const mine = await clipboard.readText();
   const imported = await graph.webContents.executeJavaScript(`Boolean(window.graphAPI?.getNodes?.().some((node) => node.type === 'import'
-    && (node.data?.bridge?.ref === ${JSON.stringify(PAGE_CLASS_REF)} || ['graph', 'library'].includes(node.data?.bridge?.resourceKind))))`).catch(() => false);
-  const text = pageCard(url, web.webContents.getTitle(), crypto.randomUUID(), { withImport: !imported });
+    && (node.data?.bridge?.ref === ${JSON.stringify(classRef)} || ['graph', 'library'].includes(node.data?.bridge?.resourceKind))))`).catch(() => false);
+  const text = make(crypto.randomUUID(), !imported);
   const { id } = JSON.parse(text).commands[0].nodes[0];
   seen = text;
   offer = null;
@@ -359,7 +365,26 @@ const addPage = async () => {
     await clipboard.writeText(mine);
   }
   const there = await graph.webContents.executeJavaScript(`Boolean(window.graphAPI?.getNodes?.().some((node) => node.id === ${JSON.stringify(id)}))`).catch(() => false);
-  say(there ? 'Page added to the graph. Undo takes it back.' : 'The page was not added. The graph may say why.');
+  say(there ? `${what[0].toUpperCase()}${what.slice(1)} added to the graph. Undo takes it back.` : `The ${what} was not added. The graph may say why.`);
+};
+
+// The web panel's page, as a Web Page card.
+const addPage = async () => {
+  const url = web?.webContents.getURL();
+  if (!isPage(url)) return;
+  const title = web.webContents.getTitle();
+  await addCard(PAGE_CLASS_REF, (id, withImport) => pageCard(url, title, id, { withImport }), 'page');
+};
+
+// An agent panel's conversation, as a Chat card that points back to it. Nothing is read from the chat: only its address and the title its page gives.
+const addChat = async (panel) => {
+  const index = indexOf(panel);
+  const name = state.ais[index];
+  const page = pages.get(`${index}:${name}`)?.webContents;
+  const url = page?.getURL() || '';
+  if (!isConversation(url, AIS)) { say(`Open a conversation in ${name} first. Its page has no address of its own yet.`); return; }
+  const details = chatDetails(name, url, page.getTitle());
+  await addCard(CHAT_CLASS_REF, (id, withImport) => chatCard(details, id, { withImport }), 'chat');
 };
 
 // The editor's own paste does the work, so this is the same as pasting by hand, and undo takes it back.
@@ -546,6 +571,7 @@ const fromFrame = (message = {}) => {
   else if (type === 'forward') web?.webContents.navigationHistory.goForward();
   else if (type === 'web-reload') web?.webContents.reload();
   else if (type === 'add-page') addPage();
+  else if (type === 'add-chat') addChat(panel);
   else if (type === 'star') toggleBookmark();
   else if (type === 'star-menu') starMenu();
   else if (type === 'bookmarks-menu') bookmarksMenu();
@@ -709,6 +735,21 @@ const takeShots = async () => {
     await wait(6000);
     await picture('added', graph);
     await picture('web', web);
+    console.log('note', note);
+  }
+  if (option('chat')) {
+    // a link to a conversation, as the graph or a chat would open it; then the button's own code, and a card for the address as given
+    welcome = false;
+    apply();
+    await graph.webContents.executeJavaScript(`void window.open(${JSON.stringify(option('chat'))}, '_blank', 'noopener,noreferrer')`, true);
+    await wait(8000);
+    console.log('chat link: agent panels', openAgents(), 'AIs', state.ais, 'pages', [...pages].map(([key, view]) => `${key} ${view.webContents.getURL()}`), 'web panel', web ? web.webContents.getURL() : 'none');
+    await addChat(usedPanel());
+    console.log('button on a page that is no conversation yet:', note);
+    const details = chatDetails('Claude', option('chat'), 'A chat for the check - Claude');
+    await addCard(CHAT_CLASS_REF, (id, withImport) => chatCard(details, id, { withImport }), 'chat');
+    await wait(5000);
+    await picture('chat-added', graph);
     console.log('note', note);
   }
   if (process.argv.includes('--forget') && option('profile')) {

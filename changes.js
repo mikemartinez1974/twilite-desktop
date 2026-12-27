@@ -135,3 +135,23 @@ export function copiedCards(text) {
   const payload = parse(String(text || '').trim());
   return payload?.type === 'nodegraph-data' && Array.isArray(payload.nodes) ? payload.nodes.length : null;
 }
+
+// The change that records a conversation as a Chat card (the recipe in twilite's guide, "Recording a chat"): the title, which AI, the date and the address the conversation is at. Nothing is read from
+// the chat. `withImport` brings the class's import too, for a graph that has none yet.
+export const CHAT_CLASS_REF = 'tlz://twilite.zone/library/classes/nodes/chat.node-class.node';
+
+// What the page calls itself is the title, without the AI's own name tacked on the end ("Garden beds - Claude").
+export const chatDetails = (assistant, url, pageTitle, now = new Date()) => {
+  const named = String(pageTitle || '').replace(/\s*[-|\u2013\u2014\u00b7]\s*(ChatGPT|Claude|Gemini|Grok)\s*$/i, '').trim();
+  const title = !named || named.toLowerCase() === String(assistant).toLowerCase() ? `${assistant} chat` : named;
+  return { assistant, url, title, date: now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) };
+};
+
+export function chatCard({ assistant, url, title, date }, id, { withImport = false } = {}) {
+  const bridge = { id: `${id}-class`, type: 'import', label: 'Chat Class', width: 320, height: 140,
+    data: { bridge: { ref: CHAT_CLASS_REF, resourceKind: 'node-class', key: 'chat', scope: 'focused-graph', grants: ['read', 'create', 'update'] } } };
+  return JSON.stringify({ action: 'transaction', commands: [{ action: 'createNodes', nodes: [{
+    id, type: 'chat', label: title, width: 500, height: 360, visible: true, showLabel: true,
+    data: { title, classRef: CHAT_CLASS_REF, assistant, date, body: '', chatUrl: url, link: '', sharedOn: '', check: false }
+  }, ...(withImport ? [bridge] : [])] }] });
+}

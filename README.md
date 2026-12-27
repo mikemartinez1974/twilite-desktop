@@ -31,6 +31,12 @@ A link meant for a new tab, from the graph or a chat, opens in the web panel bes
 
 The panel has Back, Forward, Reload, an address box that also searches with Google, **Open in my browser** (the arrow) and **Add to graph**, which saves the page as a Web Page card. **+ Web** or Ctrl+L opens it without a link. It shows one page at a time. It shares the app's sign-ins; **Sign out of everything** clears them.
 
+## Chat links, and pointing back to a page or a chat
+
+A link to a conversation on ChatGPT, Claude, Gemini or Grok opens in an agent panel showing that AI (the one you used last, or a new one), not in the web panel, because it is that AI's own page and needs its sign-in. The conversation that panel was showing is left; the panel's own list brings it back. The AI's front page, and its sign-in and settings pages, are not taken this way.
+
+**Add to graph** is in the bar of the web panel and of every agent panel. In the web panel it saves the page as a Web Page card. In an agent panel it saves the conversation as a Chat card (the class in Twilite's guide, "Recording a chat"): the title the page gives, which AI, today's date, and the conversation's address in **Continue the chat**. Nothing is read from the chat and nothing is sent. A panel that is not yet in a conversation says so instead. Undo takes the card back.
+
 ## Changing the graph from a chat
 
 Give the chat the Twilite guide, as you would in a browser. Then:

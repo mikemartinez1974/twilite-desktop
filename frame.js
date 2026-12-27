@@ -98,6 +98,7 @@ window.frame.onState((state) => {
       controls = [
         choose(Object.fromEntries(names.map((n) => [n, n])), name, (value) => send({ type: 'ai', panel, value }), 'Which AI this panel shows'),
         element('span', { className: 'spacer' }),
+        button('Add to graph', 'Put this conversation in the graph as a Chat card that points back to it. Nothing in the chat is read or sent', () => send({ type: 'add-chat', panel })),
         button('⟳', 'Reload', () => send({ type: 'reload', panel })),
         button('✕', 'Close this panel. Its conversation is kept while the app is open', () => send({ type: 'close', panel }))
       ];

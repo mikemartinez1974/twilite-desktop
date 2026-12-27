@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { copiedCards, describeChanges, forAgent, isGuide, pageCard } from './changes.js';
+import { CHAT_CLASS_REF, chatCard, chatDetails, copiedCards, describeChanges, forAgent, isGuide, pageCard } from './changes.js';
 
 const reply = (command) => `Here are your tasks.\n\n\`\`\`json\n${JSON.stringify(command, null, 2)}\n\`\`\`\n\nSay if you want more.`;
 
@@ -68,4 +68,29 @@ test('the guide for an AI is told apart from other copied text', () => {
   assert.equal(isGuide(short), true);
   assert.equal(isGuide('Some guide.\n\n---\n\nThat was the guide to Twilite. Do not write a graph until I ask for one, or you have offered one and I have said yes.\n'), true);
   for (const text of ['', 'hello', 'I was told: ' + short, '{"action":"clearGraph"}']) assert.equal(isGuide(text), false);
+});
+
+test('a conversation becomes a Chat card that points back to it, and the change is one the graph accepts', () => {
+  const details = chatDetails('Claude', 'https://claude.ai/chat/abc', 'Planning the garden beds - Claude', new Date(2026, 11, 26));
+  assert.deepEqual(details, { assistant: 'Claude', url: 'https://claude.ai/chat/abc', title: 'Planning the garden beds', date: '26 December 2026' });
+  const change = JSON.parse(chatCard(details, 'c1', { withImport: true }));
+  assert.equal(change.action, 'transaction');
+  const [card, bridge] = change.commands[0].nodes;
+  assert.equal(card.type, 'chat');
+  assert.equal(card.data.classRef, CHAT_CLASS_REF);
+  assert.equal(card.data.chatUrl, 'https://claude.ai/chat/abc');
+  assert.equal(card.data.assistant, 'Claude');
+  assert.equal(card.data.link, '');
+  assert.equal(card.data.body, '');
+  assert.ok(!('position' in card));
+  assert.equal(bridge.type, 'import');
+  assert.equal(bridge.data.bridge.key, 'chat');
+  assert.equal(JSON.parse(chatCard(details, 'c1')).commands[0].nodes.length, 1);
+  assert.deepEqual(describeChanges(chatCard(details, 'c1')), { summary: '1 new card', removes: false });
+});
+
+test('a page with no title of its own gets a plain one', () => {
+  assert.equal(chatDetails('ChatGPT', 'https://chatgpt.com/c/1', 'ChatGPT').title, 'ChatGPT chat');
+  assert.equal(chatDetails('Gemini', 'https://gemini.google.com/app/1', '').title, 'Gemini chat');
+  assert.equal(chatDetails('Grok', 'https://grok.com/chat/1', 'Tide tables | Grok').title, 'Tide tables');
 });
