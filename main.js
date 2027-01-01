@@ -1,4 +1,5 @@
-// Phase 1 prototype: the hosted Twilite in a graph panel, with up to two agent panels and a web panel beside it. Nothing here sends a message or reads a chat.
+// Phase 1 prototype: the hosted Twilite in a graph panel, with up to two agent panels and a web panel beside it. Nothing here sends a message.
+// A chat is read only while you have Speak on for it, and only for say commands (speech.js).
 // Selected cards go into a chat's message box when you ask, and you send them. So does the guide, when you click the graph's guide button.
 // Graph changes you copy are offered to the graph (changes.js), and pasted only when you press Apply.
 //
@@ -6,17 +7,19 @@
 //   npm start -- --profile=C:/folder --shot=C:/folder --agents=2    (a separate store; saves pictures, then quits)
 //   add --try=C:/changes.json to copy that file, apply it and copy it back out before the pictures
 //   add --web=https://example.com/ to open links from the graph in the web panel and add the page to the graph
+//   add --speak-test=C:/chat.html to stand that page in for Claude with Speak on, and log what is spoken
 //   add --pick=Claude to choose on the welcome screen, or --forget (with --profile) to sign the test store out of everything
 // Dragging a panel's bar moves it; double-clicking the bar fills the window with it.
 import { app, BaseWindow, BrowserWindow, ClipboardItem, Menu, WebContentsView, clipboard, dialog, ipcMain, session, shell } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHAT_CLASS_REF, chatCard, chatDetails, copiedCards, describeChanges, forAgent, isGuide, PAGE_CLASS_REF, pageCard } from './changes.js';
 import { AGENTS, HEADER, addAgent, closeWeb, computeLayout, defaultTree, dropAt, move, normalize, openWeb, panelsIn, remove, resize } from './layout.js';
 import { addressFor, chatAt, isConversation, isPage, leavesGraph, opensInPanel, plainAgent, startsGitHubSignIn, backOnTwilite } from './web.js';
 import * as marks from './bookmarks.js';
+import { SPEAKING_GUIDE, listen, startListening } from './speech.js';
 import electronUpdater from 'electron-updater';
 import { createUpdates } from './updates.js';
 import { showAbout } from './about.js';
@@ -25,6 +28,9 @@ const TWILITE = { Live: 'https://twilite.zone/', Dev: 'https://dev.twilite.zone/
 // What an agent panel can show. Add one here and it appears in the list.
 const AIS = { ChatGPT: 'https://chatgpt.com/', Claude: 'https://claude.ai/new', Gemini: 'https://gemini.google.com/app', Grok: 'https://grok.com/' };
 const NAMES = Object.keys(AIS);
+// Where spoken replies can be tried, and the speech server on this computer that voices them.
+const CAN_SPEAK = ['Claude'];
+const SPEECH_SERVER = 'http://127.0.0.1:8880/v1/audio/speech';
 // Sign-ins are kept here between runs, apart from any browser on this computer.
 const PARTITION = 'persist:twilite';
 
@@ -57,6 +63,10 @@ let offer = null; // graph changes on the clipboard, waiting for Apply
 let seen = null; // the clipboard as last looked at; what was there at start is never offered
 let note = ''; // a short line in the graph's bar
 let noteTimer = null;
+
+const speakers = new Map(); // panel -> what has been heard on it; Speak is off at every start
+let toSpeak = []; // { panel, say, voice }, in order
+let speaking = null; // the one being voiced now
 
 const load = () => {
   try {
@@ -274,7 +284,8 @@ const apply = () => {
   const history = web?.webContents.navigationHistory;
   const page = { url: web?.webContents.getURL() || '', starred: marks.has(bookmarks, web?.webContents.getURL() || ''), back: Boolean(history?.canGoBack()), forward: Boolean(history?.canGoForward()), focus: focusAddress };
   focusAddress = false;
-  frame.webContents.send('state', { ...state, layout, names: NAMES, agents: openAgents().length, preview: moving?.drop?.preview || null, offer, note, web: page });
+  const voice = { can: CAN_SPEAK, on: [...speakers.keys()], line: speaking && { panel: speaking.panel, say: speaking.say } };
+  frame.webContents.send('state', { ...state, voice, layout, names: NAMES, agents: openAgents().length, preview: moving?.drop?.preview || null, offer, note, web: page });
 };
 
 const change = (patch) => { welcome = false; state = normalize({ ...state, ...patch }, NAMES); apply(); save(); };
@@ -545,6 +556,93 @@ const signOut = async () => {
   save(); // the panel arrangement stays; the question is asked again, even after a restart
 };
 
+// Spoken replies. While Speak is on for a panel, the code blocks on its page are looked at, and a say command among the new ones is spoken.
+// The page is given nothing: no way to call the app, and a command can only make sound.
+const CODE_BLOCKS = `[...document.querySelectorAll('pre')].map((el) => (el.querySelector('code') || el).textContent).filter((text) => text.length < 5000 && text.includes('"say"'))`;
+const testPage = () => (option('speak-test') ? pathToFileURL(option('speak-test')).href : '');
+
+const hearPanel = async (panel) => {
+  const name = state.ais[indexOf(panel)];
+  const page = pages.get(`${indexOf(panel)}:${name}`)?.webContents;
+  if (!page || page.isDestroyed() || !CAN_SPEAK.includes(name) || !openAgents().includes(panel)) return;
+  const address = page.getURL();
+  if (aiAt(address) !== name && address !== testPage()) return; // a sign-in, or somewhere else
+  const blocks = await page.executeJavaScript(CODE_BLOCKS).catch(() => null);
+  const before = speakers.get(panel);
+  if (!blocks || !before) return;
+  const { listening, say: commands } = listen(before, { address, blocks }, Date.now());
+  speakers.set(panel, listening);
+  for (const command of commands) toSpeak.push({ panel, ...command });
+  if (commands.length) voiceNext();
+};
+let hearing = false;
+const hear = async () => {
+  if (hearing) return;
+  hearing = true;
+  try { for (const panel of speakers.keys()) await hearPanel(panel); } finally { hearing = false; }
+};
+
+const voiceNext = async () => {
+  if (speaking || !toSpeak.length) return;
+  const line = toSpeak.shift();
+  speaking = line;
+  apply();
+  const asked = Date.now();
+  try {
+    const reply = await fetch(SPEECH_SERVER, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(60000),
+      body: JSON.stringify({ model: 'kokoro', input: line.say, voice: line.voice, response_format: 'mp3' })
+    });
+    if (!reply.ok) throw new Error(`the speech server answered ${reply.status}`);
+    const sound = new Uint8Array(await reply.arrayBuffer());
+    if (speaking !== line) return; // stopped while it was being made
+    if (shotDir) console.log('spoken', line.voice, JSON.stringify(line.say), `${sound.length} bytes`, `made in ${Date.now() - asked} ms`);
+    frame.webContents.send('play', sound);
+  } catch (error) {
+    if (speaking !== line) return;
+    console.error('speech', error);
+    stopSpeaking();
+    say(error.name === 'TypeError' ? 'No speech server on this computer. Start it and try again.' : `Could not speak: ${error.message}`);
+  }
+};
+const finishedSpeaking = ({ failed, seconds }) => {
+  if (shotDir) console.log('played', failed || `${Number(seconds).toFixed(1)}s`);
+  speaking = null;
+  if (failed) say(`Could not play the sound: ${failed}`);
+  apply();
+  voiceNext();
+};
+const stopSpeaking = () => {
+  toSpeak = [];
+  speaking = null;
+  frame.webContents.send('play', null);
+  apply();
+};
+const toggleSpeak = (panel) => {
+  if (speakers.has(panel)) {
+    speakers.delete(panel);
+    toSpeak = toSpeak.filter((line) => line.panel !== panel);
+    if (speaking?.panel === panel) stopSpeaking();
+  } else {
+    speakers.set(panel, startListening());
+    say('Speak is on. To teach the AI the command, use Agents > Put speaking instructions in the chat.');
+  }
+  apply();
+};
+const guideToSpeak = async () => {
+  if (welcome) return;
+  const mine = await clipboard.readText();
+  seen = SPEAKING_GUIDE;
+  await clipboard.writeText(SPEAKING_GUIDE);
+  const { name, found } = await pasteIntoChat();
+  if (!found) { say(`Copied. Click the ${name} message box and press Ctrl+V.`); return; }
+  say(`Speaking instructions are in ${name}. Send them.`);
+  await wait(1500);
+  if (await clipboard.readText() !== SPEAKING_GUIDE) return; // you have copied something else since
+  await clipboard.writeText(mine);
+  seen = mine;
+};
+
 // While something is dragged the frame is on top, so that it gets the pointer wherever it goes; the panels show their names.
 const lift = () => window.contentView.addChildView(frame);
 const settle = () => { window.contentView.addChildView(frame, 0); apply(); save(); };
@@ -572,6 +670,9 @@ const fromFrame = (message = {}) => {
   else if (type === 'web-reload') web?.webContents.reload();
   else if (type === 'add-page') addPage();
   else if (type === 'add-chat') addChat(panel);
+  else if (type === 'speak') toggleSpeak(panel);
+  else if (type === 'stop-speaking') stopSpeaking();
+  else if (type === 'spoken') finishedSpeaking(message);
   else if (type === 'star') toggleBookmark();
   else if (type === 'star-menu') starMenu();
   else if (type === 'bookmarks-menu') bookmarksMenu();
@@ -652,6 +753,8 @@ const menu = () => Menu.buildFromTemplate([
     { label: 'Put selected cards in the chat', accelerator: 'CmdOrCtrl+Shift+C', click: copyForAgent },
     { label: 'Put a picture of the graph or web panel in the chat', accelerator: 'CmdOrCtrl+Shift+S', click: pictureForAgent },
     { type: 'separator' },
+    { label: 'Put speaking instructions in the chat', click: guideToSpeak },
+    { type: 'separator' },
     { label: 'Add an agent panel', accelerator: 'CmdOrCtrl+Shift+A', click: add },
     { label: 'Fill the window with the graph, or restore', accelerator: 'CmdOrCtrl+Shift+H', click: () => change({ maximized: state.maximized ? null : 'graph' }) },
     { label: 'Reset the layout', click: () => change({ tree: defaultTree(), maximized: null }) },
@@ -714,6 +817,16 @@ const tryOut = async (file) => {
 
 const takeShots = async () => {
   fs.mkdirSync(shotDir, { recursive: true });
+  if (option('speak-test')) {
+    welcome = false;
+    showAi('Claude');
+    const panel = usedPanel();
+    await agentPage(indexOf(panel)).webContents.loadURL(testPage());
+    toggleSpeak(panel);
+    await wait(9000);
+    await picture('speaking', frame);
+    await wait(16000);
+  }
   if (option('try')) { welcome = false; apply(); await tryOut(option('try')); }
   if (option('pick')) { fromFrame({ type: 'pick', value: option('pick') }); await wait(8000); }
   if (option('picture')) {
@@ -798,7 +911,7 @@ app.whenReady().then(() => {
     log: (message) => console.log(`[updates] ${message}`) });
   Menu.setApplicationMenu(menu());
 
-  frame = new WebContentsView({ webPreferences: { preload: path.join(here, 'frame-preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
+  frame = new WebContentsView({ webPreferences: { preload: path.join(here, 'frame-preload.cjs'), autoplayPolicy: 'no-user-gesture-required', contextIsolation: true, sandbox: true, nodeIntegration: false } });
   window.contentView.addChildView(frame);
   ipcMain.on('frame', (event, message) => { if (event.sender === frame.webContents) fromFrame(message); });
   frame.webContents.on('did-finish-load', apply);
@@ -830,6 +943,7 @@ app.whenReady().then(() => {
   window.on('resize', apply);
   window.on('closed', () => { window = null; app.quit(); });
   frame.webContents.loadFile(path.join(here, 'frame.html'));
+  setInterval(hear, 700); // also while you are in another window: you want to hear it
   if (shotDir) setTimeout(takeShots, 20000);
   else {
     window.maximize();

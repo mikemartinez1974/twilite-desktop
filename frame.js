@@ -21,6 +21,24 @@ const button = (textContent, title, onClick, disabled = false) => {
 
 const send = (message) => window.frame.send(message);
 
+// The one line being spoken. It outlives the bars, which are drawn again on every change.
+let playing = null;
+window.frame.onPlay((sound) => {
+  if (playing) { playing.onended = null; playing.onerror = null; playing.pause(); URL.revokeObjectURL(playing.src); playing = null; }
+  if (!sound) return;
+  const audio = new Audio(URL.createObjectURL(new Blob([sound], { type: 'audio/mpeg' })));
+  const done = (failed) => {
+    if (playing !== audio) return;
+    playing = null;
+    URL.revokeObjectURL(audio.src);
+    send({ type: 'spoken', failed, seconds: audio.currentTime });
+  };
+  audio.onended = () => done('');
+  audio.onerror = () => done('the sound could not be read');
+  playing = audio;
+  audio.play().catch((error) => done(error.message));
+});
+
 // Asked once, on first run (and from the Agents menu).
 const ask = (names) => element('div', { className: 'welcome' },
   element('h1', { textContent: 'Which AI do you use?' }),
@@ -95,9 +113,13 @@ window.frame.onState((state) => {
         button('☰', 'Your bookmarks', () => send({ type: 'bookmarks-menu' })));
     } else {
       name = state.ais[Number(panel.slice(-1))];
+      const on = state.voice.on.includes(panel);
+      const line = state.voice.line?.panel === panel ? state.voice.line.say : '';
       controls = [
         choose(Object.fromEntries(names.map((n) => [n, n])), name, (value) => send({ type: 'ai', panel, value }), 'Which AI this panel shows'),
-        element('span', { className: 'spacer' }),
+        line ? element('span', { className: 'line', textContent: `Speaking: ${line}`, title: line }) : element('span', { className: 'spacer' }),
+        ...(line ? [button('Stop', 'Stop speaking', () => send({ type: 'stop-speaking' }))] : []),
+        ...(state.voice.can.includes(name) ? [button(on ? '🔊 Speak: on' : '🔈 Speak', 'Speak the say commands in new replies. While on, the app reads the code blocks in this chat', () => send({ type: 'speak', panel }))] : []),
         button('Add to graph', 'Put this conversation in the graph as a Chat card that points back to it. Nothing in the chat is read or sent', () => send({ type: 'add-chat', panel })),
         button('⟳', 'Reload', () => send({ type: 'reload', panel })),
         button('✕', 'Close this panel. Its conversation is kept while the app is open', () => send({ type: 'close', panel }))

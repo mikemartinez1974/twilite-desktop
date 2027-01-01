@@ -1,5 +1,12 @@
 # Twilite Desktop (prototype)
 
+## Spoken replies (a test, branch `spoken-replies`)
+
+- Press **Speak** on a Claude panel (off at every start), then **Agents > Put speaking instructions in the chat** and send them.
+- A code block like `{"say": "Hello.", "voice": "bf_emma"}` in a new reply is spoken. **Stop** cuts it off.
+- While Speak is on, the app reads the code blocks of that chat. It reads nothing else, and a command can only make sound.
+- The voice comes from a Kokoro server already running on this computer at 127.0.0.1:8880; the app does not include one.
+
 Phase 1 of the desktop plan (`github://mikemartinez1974/private/projects/twilite/plans/electron-desktop-conversion/root.node`): the hosted Twilite in a graph panel, with up to two agent panels beside it.
 
 ```powershell

@@ -24,6 +24,7 @@
       "changes.js",
       "layout.js",
       "web.js",
+      "speech.js",
       "bookmarks.js",
       "updates.js",
       "about.js",

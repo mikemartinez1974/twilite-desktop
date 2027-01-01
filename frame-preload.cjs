@@ -3,5 +3,6 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('frame', {
   send: (message) => ipcRenderer.send('frame', message),
-  onState: (handler) => ipcRenderer.on('state', (_event, state) => handler(state))
+  onState: (handler) => ipcRenderer.on('state', (_event, state) => handler(state)),
+  onPlay: (handler) => ipcRenderer.on('play', (_event, sound) => handler(sound))
 });
